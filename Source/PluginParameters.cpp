@@ -1,6 +1,15 @@
 // The list of knobs and switches the DAW sees
 #include "PluginProcessor.h"
 
+const juce::StringArray& MyAmpSimAudioProcessor::getPedalNames()
+{
+    static const juce::StringArray names{
+        "Gate", "Comp", "Boost", "Dist", "EQ", "Pitch", "Oct", "Cab",
+        "Wah", "Phas", "Flng", "Trem", "Cho", "Dly", "Rvb", "Acoust", "Synth", "Loop", "Crush", "Ring"
+    };
+    return names;
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout MyAmpSimAudioProcessor::createParameterLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
@@ -40,10 +49,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout MyAmpSimAudioProcessor::crea
     layout.add(std::make_unique<juce::AudioParameterChoice>("wah_mode", "Wah Mode", juce::StringArray{ "LFO", "Envelope" }, 0));
     layout.add(std::make_unique<juce::AudioParameterFloat>("wah_sens", "Env Sensitivity", 0.0f, 1.0f, 0.5f));
     // Compressor
-    layout.add(std::make_unique<juce::AudioParameterFloat>("cmp_thresh", "Threshold", -60.0f, 0.0f, -20.0f));
-    layout.add(std::make_unique<juce::AudioParameterFloat>("cmp_ratio", "Ratio", 1.0f, 20.0f, 4.0f));
-    layout.add(std::make_unique<juce::AudioParameterFloat>("cmp_att", "Attack", 1.0f, 100.0f, 10.0f));
-    layout.add(std::make_unique<juce::AudioParameterFloat>("cmp_rel", "Release", 10.0f, 1000.0f, 100.0f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>("cmp_thresh", "Comp Threshold", -60.0f, 0.0f, -20.0f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>("cmp_ratio", "Comp Ratio", 1.0f, 20.0f, 4.0f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>("cmp_att", "Comp Attack", 1.0f, 100.0f, 10.0f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>("cmp_rel", "Comp Release", 10.0f, 1000.0f, 100.0f));
     // Boost
     layout.add(std::make_unique<juce::AudioParameterFloat>("bst_gain", "Boost (dB)", 0.0f, 24.0f, 0.0f));
     // EQ
@@ -51,10 +60,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout MyAmpSimAudioProcessor::crea
     layout.add(std::make_unique<juce::AudioParameterFloat>("eq_mid", "Mid (dB)", -15.0f, 15.0f, 0.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>("eq_high", "High (dB)", -15.0f, 15.0f, 0.0f));
     // Noise Gate
-    layout.add(std::make_unique<juce::AudioParameterFloat>("ng_thresh", "Threshold", -60.0f, 0.0f, -20.0f));
-    layout.add(std::make_unique<juce::AudioParameterFloat>("ng_ratio", "Ratio", 1.0f, 20.0f, 4.0f));
-    layout.add(std::make_unique<juce::AudioParameterFloat>("ng_att", "Attack", 1.0f, 100.0f, 10.0f));
-    layout.add(std::make_unique<juce::AudioParameterFloat>("ng_rel", "Release", 10.0f, 1000.0f, 100.0f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>("ng_thresh", "Gate Threshold", -60.0f, 0.0f, -20.0f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>("ng_ratio", "Gate Ratio", 1.0f, 20.0f, 4.0f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>("ng_att", "Gate Attack", 1.0f, 100.0f, 10.0f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>("ng_rel", "Gate Release", 10.0f, 1000.0f, 100.0f));
     // Pitch Shifter (Snaps strictly to 1-semitone steps)
     layout.add(std::make_unique<juce::AudioParameterFloat>(
         "ps_semi", "Semitones",
@@ -98,26 +107,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout MyAmpSimAudioProcessor::crea
     layout.add(std::make_unique<juce::AudioParameterChoice>("dist_type", "Type", juce::StringArray{ "Tube", "Overdrive", "Fuzz" }, 0));
 
     // Bypass Switches (True = Off/Bypassed)
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_0", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_1", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_2", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_3", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_4", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_5", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_6", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_7", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_8", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_9", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_10", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_11", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_12", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_13", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_14", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_15", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_16", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_17", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_18", "Bypass", true));
-    layout.add(std::make_unique<juce::AudioParameterBool>("byp_19", "Bypass", true));
+    for (int i = 0; i < numSlots; ++i)
+        layout.add(std::make_unique<juce::AudioParameterBool>("byp_" + juce::String(i), getPedalNames()[i] + " Bypass", true));
 
     return layout;
 }

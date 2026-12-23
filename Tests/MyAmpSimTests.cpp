@@ -64,6 +64,9 @@ public:
         testChorusMix();
         testAutoWah();
         testSynthQuality();
+        testUndo();
+        testRightClickBypass();
+        testParameterNames();
     }
 
 private:
@@ -926,6 +929,155 @@ private:
             levels[bright] = b.getRMSLevel(0, 0, 512);
         }
         expectGreaterThan(levels[1], 4.0f * levels[0]);
+    }
+
+    // The way a knob on the screen changes a value
+    static void turnKnob(Processor& p, const juce::String& id, float value)
+    {
+        auto* param = p.apvts.getParameter(id);
+        param->beginChangeGesture();
+        param->setValueNotifyingHost(param->convertTo0to1(value));
+        param->endChangeGesture();
+    }
+
+    static juce::String currentOrder(Processor& p)
+    {
+        juce::StringArray order;
+        for (auto& slot : p.routingMap) order.add(juce::String(slot.load()));
+        return order.joinIntoString(" ");
+    }
+
+    void testUndo()
+    {
+        beginTest("Undo and redo: knobs, one step for each knob you turn");
+        Processor p;
+        auto& history = p.undoHistory;
+        expect(!history.undo() && !history.redo(), "nothing to undo at the start");
+        turnKnob(p, "drive", 60.0f);
+        turnKnob(p, "drive", 61.0f); // Two clicks of the mouse wheel
+        turnKnob(p, "eq_low", 5.0f);
+        expectEquals(history.getUndoName(), juce::String("Low (dB)"));
+        expect(history.undo());
+        expectWithinAbsoluteError(get(p, "eq_low"), 0.0f, 0.01f);
+        expectWithinAbsoluteError(get(p, "drive"), 61.0f, 0.01f);
+        expect(history.undo());
+        expectWithinAbsoluteError(get(p, "drive"), 50.0f, 0.01f);
+        expect(!history.undo());
+        expect(history.redo() && history.redo() && !history.redo());
+        expectWithinAbsoluteError(get(p, "eq_low"), 5.0f, 0.01f);
+        expectWithinAbsoluteError(get(p, "drive"), 61.0f, 0.01f);
+
+        beginTest("Undo: a new change replaces what could be redone");
+        history.undo();
+        turnKnob(p, "eq_mid", 3.0f);
+        expect(history.getRedoName().isEmpty());
+
+        beginTest("Undo ignores MIDI and automation, and leaves their knobs alone");
+        const auto name = history.getUndoName();
+        set(p, "delay_mix", 0.7f);
+        expectEquals(history.getUndoName(), name);
+        history.undo();
+        expectWithinAbsoluteError(get(p, "delay_mix"), 0.7f, 0.01f);
+
+        beginTest("Undo and redo: pedal order");
+        std::unique_ptr<MyAmpSimEditor> editor(static_cast<MyAmpSimEditor*>(p.createEditor()));
+        const auto oldOrder = currentOrder(p);
+        editor->movePedal(3, 9);
+        const auto newOrder = currentOrder(p);
+        expect(oldOrder != newOrder);
+        expect(editor->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0)));
+        expectEquals(currentOrder(p), oldOrder);
+        expectEquals(countMisplacedButtons(p, *editor), 0);
+        expect(editor->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)));
+        expectEquals(currentOrder(p), newOrder);
+
+        beginTest("Undo and redo: a preset, with its pedal order, cabinet and mappings");
+        juce::TemporaryFile preset(".xml");
+        {
+            Processor other;
+            set(other, "drive", 12.0f);
+            other.routingMap[0].store(19);
+            other.routingMap[19].store(0);
+            other.loadBuiltInIR(0);
+            other.bindCC(20, "drive");
+            other.savePreset(preset.getFile());
+        }
+        set(p, "drive", 77.0f);
+        p.bindCC(11, "eq_low");
+        editor->loadPreset(preset.getFile());
+        expectWithinAbsoluteError(get(p, "drive"), 12.0f, 0.01f);
+        editor->undo();
+        expectWithinAbsoluteError(get(p, "drive"), 77.0f, 0.01f);
+        expectEquals(currentOrder(p), newOrder);
+        expect(p.getCabinetInfo().source == Processor::CabinetSource::none);
+        expect(p.ccBindings[11].load() != nullptr && p.ccBindings[20].load() == nullptr);
+        editor->redo();
+        expectWithinAbsoluteError(get(p, "drive"), 12.0f, 0.01f);
+        expectEquals(p.routingMap[0].load(), 19);
+        expect(p.getCabinetInfo().source == Processor::CabinetSource::factory);
+
+        beginTest("Undoing a reset never starts the looper");
+        set(p, "loop_state", 1.0f);
+        history.perform("Reset", [&] { set(p, "loop_state", 0.0f); set(p, "drive", 50.0f); });
+        history.undo();
+        expectWithinAbsoluteError(get(p, "drive"), 12.0f, 0.01f);
+        expectEquals(get(p, "loop_state"), 0.0f);
+
+        beginTest("Undo survives closing the window, and starts over with a new session");
+        editor.reset();
+        expect(history.getUndoName().isNotEmpty());
+        juce::MemoryBlock session;
+        p.getStateInformation(session);
+        p.setStateInformation(session.getData(), (int)session.getSize());
+        expect(history.getUndoName().isEmpty() && history.getRedoName().isEmpty());
+
+        beginTest("Undo keeps the last 100 steps");
+        for (int i = 0; i < 130; ++i) turnKnob(p, i % 2 == 0 ? "drive" : "eq_low", 1.0f + (float)(i % 10));
+        int steps = 0;
+        while (history.undo()) ++steps;
+        expectEquals(steps, UndoHistory::maxSteps);
+    }
+
+    void testRightClickBypass()
+    {
+        beginTest("Right-clicking a rack button switches the pedal, and nothing else");
+        Processor p;
+        std::unique_ptr<MyAmpSimEditor> editor(static_cast<MyAmpSimEditor*>(p.createEditor()));
+        DraggableRackButton* button = nullptr;
+        for (auto* child : editor->getChildren())
+            if (auto* btn = dynamic_cast<DraggableRackButton*>(child))
+                if (btn->fixedPedalID == dist) button = btn;
+
+        const auto event = [&](int modifiers) {
+            const auto now = juce::Time::getCurrentTime();
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), { 10.0f, 10.0f }, juce::ModifierKeys(modifiers),
+                1.0f, 0.0f, 0.0f, 0.0f, 0.0f, button, button, now, { 10.0f, 10.0f }, now, 1, false);
+        };
+        int clicks = 0;
+        button->onClick = [&] { ++clicks; };
+        const auto rightClick = [&] { button->mouseDown(event(juce::ModifierKeys::rightButtonModifier)); button->mouseUp(event(juce::ModifierKeys::rightButtonModifier)); };
+
+        expectEquals(get(p, "byp_3"), 1.0f);
+        rightClick();
+        expectEquals(get(p, "byp_3"), 0.0f);
+        rightClick();
+        expectEquals(get(p, "byp_3"), 1.0f);
+        expectEquals(clicks, 0);
+        button->mouseDoubleClick(event(juce::ModifierKeys::leftButtonModifier));
+        expectEquals(get(p, "byp_3"), 0.0f);
+        editor->undo();
+        expectEquals(get(p, "byp_3"), 1.0f);
+    }
+
+    void testParameterNames()
+    {
+        beginTest("Every knob and switch has its own name in the DAW");
+        Processor p;
+        juce::StringArray names;
+        for (auto* param : p.getParameters()) {
+            expect(!names.contains(param->getName(100)), param->getName(100));
+            names.add(param->getName(100));
+        }
     }
 };
 

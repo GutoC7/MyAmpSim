@@ -6,6 +6,7 @@
 #include "DSP/PitchTracker.h"
 #include "Effects/AudioEffect.h"
 #include "Effects/CabinetPedal.h"
+#include "UndoHistory.h"
 
 // --- THE PROCESSOR (Audio Engine) ---
 class MyAmpSimAudioProcessor : public juce::AudioProcessor
@@ -93,6 +94,9 @@ public:
     static constexpr int eqPedalIndex = 4; // Position of the EQ in the pedalboard, where the visualizer listens
     std::atomic<int> routingMap[numSlots];
 
+    // The short names on the rack, by pedal ID
+    static const juce::StringArray& getPedalNames();
+
     MyAmpSimAudioProcessor();
 
     ~MyAmpSimAudioProcessor() override = default;
@@ -125,6 +129,10 @@ public:
     // Returns false, and changes nothing, if the file is not a MyAmpSim preset
     bool loadPresetSilently(const juce::File& presetFile);
 
+    // The cabinet part of a saved session or preset
+    std::unique_ptr<juce::XmlElement> createCabinetXml() const;
+    void applyCabinet(const juce::XmlElement& xml);
+
 private:
     juce::AudioBuffer<float> guitarInput; // The signal before any pedal, for the envelope mode of the Auto-Wah
     juce::SmoothedValue<float> masterGain;
@@ -138,8 +146,6 @@ private:
     std::unique_ptr<juce::XmlElement> createStateXml();
 
     bool applyStateXml(juce::XmlElement& xml);
-
-    void applyCabinet(const juce::XmlElement& xml);
 
     void applyMidiMap(const juce::XmlElement& xml);
 
@@ -157,4 +163,7 @@ private:
 
     // BUILDS THE DATABASE
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
+public:
+    UndoHistory undoHistory{ *this }; // Last, because it needs every knob to exist. Kept here so it survives closing the window
 };

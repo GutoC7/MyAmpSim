@@ -20,7 +20,7 @@ public:
             fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                 [this](const juce::FileChooser& fc) {
                     if (fc.getResult().existsAsFile()) {
-                        processor.loadCabinetIR(fc.getResult());
+                        processor.undoHistory.perform("Cabinet", [&] { processor.loadCabinetIR(fc.getResult()); });
                         refresh();
                     }
                 });
@@ -38,7 +38,7 @@ public:
 
         factorySelector.onChange = [this] {
             // Convert the ComboBox ID (starts at 1) back to the Array Index (starts at 0)
-            processor.loadBuiltInIR(factorySelector.getSelectedId() - 1);
+            processor.undoHistory.perform("Cabinet", [&] { processor.loadBuiltInIR(factorySelector.getSelectedId() - 1); });
             refresh();
             };
 

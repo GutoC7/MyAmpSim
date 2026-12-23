@@ -54,6 +54,7 @@ void MyAmpSimAudioProcessor::setStateInformation(const void* data, int sizeInByt
         // The recorded loop is never saved in a session, so never come back mid-recording either
         setParameterInXml(*xml, "loop_state", 0.0f);
         applyStateXml(*xml);
+        undoHistory.clearLater(); // Undo must not mix two sessions
     }
 }
 
@@ -94,11 +95,7 @@ std::unique_ptr<juce::XmlElement> MyAmpSimAudioProcessor::createStateXml()
     auto* routingXml = xml->createNewChildElement("ROUTING");
     for (int i = 0; i < numSlots; ++i) routingXml->setAttribute("slot" + juce::String(i), routingMap[i].load());
 
-    const auto cabinet = getCabinetInfo();
-    auto* cabinetXml = xml->createNewChildElement("CABINET");
-    // Saved by name: the index changes whenever a file is added to Assets
-    if (cabinet.source == CabinetSource::factory) cabinetXml->setAttribute("factory", cabinet.name);
-    if (cabinet.source == CabinetSource::file) cabinetXml->setAttribute("file", cabinet.name);
+    xml->addChildElement(createCabinetXml().release());
 
     juce::XmlElement* midiXml = nullptr;
     for (size_t cc = 0; cc < ccBindings.size(); ++cc) {
@@ -109,6 +106,16 @@ std::unique_ptr<juce::XmlElement> MyAmpSimAudioProcessor::createStateXml()
             binding->setAttribute("param", param->paramID);
         }
     }
+    return xml;
+}
+
+std::unique_ptr<juce::XmlElement> MyAmpSimAudioProcessor::createCabinetXml() const
+{
+    const auto cabinet = getCabinetInfo();
+    auto xml = std::make_unique<juce::XmlElement>("CABINET");
+    // Saved by name: the index changes whenever a file is added to Assets
+    if (cabinet.source == CabinetSource::factory) xml->setAttribute("factory", cabinet.name);
+    if (cabinet.source == CabinetSource::file) xml->setAttribute("file", cabinet.name);
     return xml;
 }
 
