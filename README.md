@@ -47,4 +47,4 @@ cmake --build . --config Release
 
 **Ready-made builds:** GitHub Actions builds and tests the Windows and macOS versions for every pull request and every change to `main` (`.github/workflows/build.yml`). Open a run in the **Actions** tab and download them under **Artifacts** (you need to be signed in to GitHub). The Mac version is for Apple chips and macOS 11 or newer, and the [manual](MANUAL.md) explains how to open it the first time.
 
-**Making a release:** set the new version in `CMakeLists.txt`, then push a tag with the same number, such as `v1.0.0`. When the builds and tests pass, a draft with both downloads appears under **Releases**, ready to publish.
+**Making a release:** set the new version in `CMakeLists.txt`, and raise `versionCode` in `Android/app/build.gradle` if the Android app changed. Then push a tag with the same number, such as `v1.0.0`. When the builds and tests pass, a draft with the Windows, macOS and Android downloads appears under **Releases**, ready to publish. The Android app is signed with the repository secrets `MYAMPSIM_ANDROID_KEY` (the key file as base64) and `MYAMPSIM_ANDROID_KEY_PASSWORD`.
