@@ -161,7 +161,7 @@ MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor
     pedalBlocks.add(new PedalUIBlock(p, { "oct_semi", "oct_mix" }));
     cabinetBlock = new CabinetUIBlock(p);
     pedalBlocks.add(cabinetBlock);
-    pedalBlocks.add(new PedalUIBlock(p, { "wah_rate", "wah_depth", "wah_q" }));
+    pedalBlocks.add(new PedalUIBlock(p, { "wah_rate", "wah_sens", "wah_depth", "wah_q" }, "wah_mode", { "LFO", "Envelope" }));
     pedalBlocks.add(new PedalUIBlock(p, { "phs_rate", "phs_depth", "phs_freq", "phs_feed" }));
     pedalBlocks.add(new PedalUIBlock(p, { "flg_rate", "flg_depth", "flg_feed" }));
     pedalBlocks.add(new PedalUIBlock(p, { "trem_depth", "trem_rate" }));
@@ -169,7 +169,7 @@ MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor
     pedalBlocks.add(new PedalUIBlock(p, { "delay_time", "delay_feed", "delay_mix" }));
     pedalBlocks.add(new PedalUIBlock(p, { "rvb_room", "rvb_damp", "rvb_mix" }));
     pedalBlocks.add(new PedalUIBlock(p, { "ac_body", "ac_air", "ac_reso" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "syn_mix" }, "syn_type", { "Sine", "Square", "Saw" }));
+    pedalBlocks.add(new PedalUIBlock(p, { "syn_mix", "syn_tone" }, "syn_type", { "Sine", "Square", "Saw" }));
     pedalBlocks.add(new LooperUIBlock(p)); 
     pedalBlocks.add(new PedalUIBlock(p, { "bc_bits", "bc_down" }));
     pedalBlocks.add(new PedalUIBlock(p, { "rm_freq", "rm_mix" }));

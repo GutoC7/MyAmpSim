@@ -1,12 +1,13 @@
 #pragma once
 #include <JuceHeader.h>
+#include <algorithm>
 #include <map>
 #include <vector>
 
 class PresetFactory
 {
 public:
-    static constexpr int factoryVersion = 2; // Raise this when adding presets, and pass it as their addedIn
+    static constexpr int factoryVersion = 3; // Raise this when adding presets, and pass it as their addedIn
 
     static void installDefaultPresets(const juce::File& presetDirectory)
     {
@@ -20,7 +21,9 @@ public:
         bool allWritten = true;
 
         // addedIn: the factory version that introduced the preset
-        auto createPreset = [&](const juce::String& name, std::map<juce::String, float> params, std::vector<int> activePedals, int addedIn = 1)
+        // inListedOrder: puts the active pedals first in the chain, in the order given. Otherwise the chain is 0 to 19.
+        auto createPreset = [&](const juce::String& name, std::map<juce::String, float> params, std::vector<int> activePedals,
+            int addedIn = 1, bool inListedOrder = false)
             {
                 const auto file = presetDirectory.getChildFile(juce::File::createLegalFileName(name + ".xml"));
                 if (addedIn <= installedVersion || file.existsAsFile()) return;
@@ -39,7 +42,11 @@ public:
                     xmlState.addChildElement(param);
                 }
                 auto* routingXml = new juce::XmlElement("ROUTING");
-                for (int i = 0; i < 20; ++i) routingXml->setAttribute("slot" + juce::String(i), i);
+                std::vector<int> order;
+                if (inListedOrder) order = activePedals;
+                for (int i = 0; i < 20; ++i)
+                    if (std::find(order.begin(), order.end(), i) == order.end()) order.push_back(i);
+                for (int i = 0; i < 20; ++i) routingXml->setAttribute("slot" + juce::String(i), order[(size_t)i]);
                 xmlState.addChildElement(routingXml);
                 if (!xmlState.writeTo(file)) allWritten = false;
             };
@@ -52,8 +59,8 @@ public:
 
         // --- STEVE VAI ---
         createPreset("Steve Vai - For the Love of God", { {"ng_thresh", -40.f}, {"drive", 65.f}, {"dist_type", 1.f}, {"eq_mid", 4.f}, {"eq_high", 2.f}, {"delay_time", 0.35f}, {"delay_feed", 0.4f}, {"delay_mix", 0.3f}, {"rvb_room", 0.6f}, {"rvb_mix", 0.25f} }, { 0, 3, 4, 7, 13, 14 });
-        //createPreset("Steve Vai - Bad Horsie", { {"drive", 75.f}, {"dist_type", 0.f}, {"wah_rate", 2.5f}, {"wah_depth", 0.9f}, {"wah_q", 8.f}, {"eq_low", 4.f}, {"delay_time", 0.4f}, {"delay_mix", 0.2f} }, { 3, 4, 7, 8, 13 });
-        //createPreset("Steve Vai - Tender Surrender (Clean)", { {"cmp_thresh", -30.f}, {"cmp_ratio", 4.f}, {"cho_rate", 1.5f}, {"cho_depth", 0.4f}, {"cho_mix", 0.5f}, {"delay_time", 0.3f}, {"delay_mix", 0.2f}, {"rvb_room", 0.5f}, {"rvb_mix", 0.3f} }, { 1, 4, 7, 12, 13, 14 });
+        createPreset("Steve Vai - Bad Horsie", { {"drive", 75.f}, {"dist_type", 0.f}, {"wah_mode", 1.f}, {"wah_sens", 0.5f}, {"wah_depth", 0.9f}, {"wah_q", 8.f}, {"eq_low", 4.f}, {"delay_time", 0.4f}, {"delay_mix", 0.2f} }, { 8, 3, 4, 7, 13 }, 3, true);
+        createPreset("Steve Vai - Tender Surrender (Clean)", { {"bst_gain", 24.f}, {"cmp_thresh", -30.f}, {"cmp_ratio", 4.f}, {"cho_rate", 1.5f}, {"cho_depth", 0.4f}, {"cho_mix", 0.5f}, {"delay_time", 0.3f}, {"delay_mix", 0.2f}, {"rvb_room", 0.5f}, {"rvb_mix", 0.3f} }, { 2, 1, 7, 12, 13, 14 }, 3);
         createPreset("Steve Vai - Tender Surrender (Dist)", { {"drive", 55.f}, {"dist_type", 1.f}, {"eq_mid", 6.f}, {"eq_high", -2.f}, {"delay_time", 0.4f}, {"delay_mix", 0.25f}, {"rvb_room", 0.5f}, {"rvb_mix", 0.2f} }, { 3, 4, 7, 13, 14 }, 2);
         createPreset("Steve Vai - Fire Garden", { {"drive", 90.f}, {"dist_type", 2.f}, {"phs_rate", 1.2f}, {"phs_depth", 0.6f}, {"delay_time", 0.5f}, {"delay_mix", 0.3f} }, { 3, 4, 7, 9, 13 });
 
@@ -63,7 +70,7 @@ public:
         createPreset("EVH - Unchained", { {"bst_gain", 15.f}, {"drive", 100.f}, {"dist_type", 0.f}, {"flg_rate", 0.3f}, {"flg_depth", 0.8f}, {"flg_feed", 0.5f}, {"eq_low", 4.f}, {"eq_high", 5.f} }, { 2, 3, 4, 7, 10 });
         createPreset("EVH - Spanish Fly", { {"ac_body", 6.f}, {"ac_air", 8.f}, {"ac_reso", 0.5f}, {"rvb_room", 0.7f}, {"rvb_mix", 0.4f} }, { 14, 15 }, 2);
         createPreset("EVH - Mean Street", { {"bst_gain", 20.f}, {"drive", 100.f}, {"dist_type", 0.f}, {"flg_rate", 0.2f}, {"flg_depth", 0.9f}, {"flg_feed", 0.6f} }, { 2, 3, 4, 7, 10 });
-        //createPreset("EVH - Cathedral", { {"drive", 40.f}, {"dist_type", 1.f}, {"cho_rate", 2.f}, {"cho_mix", 0.4f}, {"delay_time", 0.4f}, {"delay_feed", 0.4f}, {"delay_mix", 0.6f} }, { 3, 7, 12, 13 });
+        createPreset("EVH - Cathedral", { {"drive", 40.f}, {"dist_type", 1.f}, {"cho_rate", 2.f}, {"cho_mix", 0.4f}, {"delay_time", 0.4f}, {"delay_feed", 0.4f}, {"delay_mix", 0.6f} }, { 3, 7, 12, 13 }, 3);
 
         // --- YNGWIE MALMSTEEN ---
         createPreset("Malmsteen - Far Beyond the Sun", { {"ng_thresh", -30.f}, {"bst_gain", 12.f}, {"drive", 70.f}, {"dist_type", 0.f}, {"eq_low", -3.f}, {"eq_mid", 5.f}, {"eq_high", 6.f}, {"delay_time", 0.4f}, {"delay_mix", 0.2f} }, { 0, 2, 3, 4, 7, 13 });
@@ -131,8 +138,8 @@ public:
 
         // --- SHREDDERS & VIRTUOSOS ---
         createPreset("Jason Becker - Perpetual Burn", { {"ng_thresh", -30.f}, {"drive", 85.f}, {"dist_type", 0.f}, {"eq_low", 4.f}, {"eq_mid", 5.f}, {"eq_high", 6.f}, {"delay_time", 0.35f}, {"delay_mix", 0.15f} }, { 0, 3, 4, 7, 13 });
-        //createPreset("Jason Becker - Perspective", { {"cmp_thresh", -25.f}, {"cho_rate", 1.5f}, {"cho_mix", 0.6f}, {"delay_time", 0.4f}, {"delay_mix", 0.3f}, {"rvb_room", 0.6f}, {"rvb_mix", 0.3f} }, { 1, 7, 12, 13, 14 });
-        createPreset("Buckethead - Live (Clean)", { {"cmp_thresh", -20.f},{"bst_gain", 20.0f}, {"phs_rate", 1.f}, {"phs_mix", 0.4f}, {"delay_time", 0.4f}, {"delay_mix", 0.2f}, {"rvb_room", 0.5f}, {"rvb_mix", 0.2f}}, {1, 7, 9, 13, 14});
+        createPreset("Jason Becker - Perspective", { {"bst_gain", 24.f}, {"cmp_thresh", -25.f}, {"cho_rate", 1.5f}, {"cho_mix", 0.6f}, {"delay_time", 0.4f}, {"delay_mix", 0.3f}, {"rvb_room", 0.6f}, {"rvb_mix", 0.3f} }, { 2, 1, 7, 12, 13, 14 }, 3);
+        createPreset("Buckethead - Live (Clean)", { {"cmp_thresh", -20.f},{"bst_gain", 20.0f}, {"phs_rate", 1.f}, {"phs_mix", 0.4f}, {"delay_time", 0.4f}, {"delay_mix", 0.2f}, {"rvb_room", 0.5f}, {"rvb_mix", 0.2f}}, {2, 1, 7, 9, 13, 14});
         createPreset("Buckethead - Live (Distorted)", { {"ng_thresh", -35.f}, {"drive", 95.f}, {"dist_type", 2.f}, {"eq_low", 6.f}, {"eq_mid", -4.f}, {"eq_high", 7.f} }, { 0, 3, 4, 7 });
         createPreset("Buckethead - Soothsayer", { {"bst_gain", 20.f}, {"drive", 100.f}, {"dist_type", 0.f}, {"wah_rate", 3.f}, {"wah_depth", 0.7f}, {"delay_time", 0.45f}, {"delay_mix", 0.25f}}, {3, 7, 8, 13});
         createPreset("Guthrie Govan - Erotic Cakes", { {"drive", 65.f}, {"dist_type", 1.f}, {"eq_low", 3.f}, {"eq_mid", 6.f}, {"eq_high", -2.f}, {"delay_time", 0.4f}, {"delay_mix", 0.15f} }, { 3, 4, 7, 13 });
@@ -141,7 +148,7 @@ public:
         createPreset("Eric Johnson - Cliffs of Dover", { {"drive", 70.f}, {"dist_type", 2.f}, {"eq_low", 2.f}, {"eq_mid", 7.f}, {"eq_high", -6.f}, {"delay_time", 0.35f}, {"delay_feed", 0.4f}, {"delay_mix", 0.25f} }, { 3, 4, 7, 13 });
 
         // --- STUDIO & SYNTH EFFECTS ---
-        //createPreset("Tone - Pipe Organ", { {"syn_type", 1.f}, {"syn_mix", 0.7f}, {"oct_semi", -12.f}, {"oct_mix", 0.6f}, {"cho_rate", 2.f}, {"cho_depth", 0.8f}, {"cho_mix", 0.5f}, {"rvb_room", 1.f}, {"rvb_damp", 0.2f}, {"rvb_mix", 0.7f} }, { 6, 12, 14, 16 });
+        createPreset("Tone - Pipe Organ", { {"syn_type", 1.f}, {"syn_mix", 0.7f}, {"syn_tone", 0.6f}, {"oct_semi", -12.f}, {"oct_mix", 0.6f}, {"cho_rate", 2.f}, {"cho_depth", 0.8f}, {"cho_mix", 0.5f}, {"rvb_room", 1.f}, {"rvb_damp", 0.2f}, {"rvb_mix", 0.7f} }, { 16, 6, 12, 14 }, 3, true);
         createPreset("Tone - Clean + Rev + Delay", { {"bst_gain", 24.f}, {"cmp_thresh", -20.f}, {"delay_time", 0.4f}, {"delay_mix", 0.3f}, {"rvb_room", 0.6f}, {"rvb_mix", 0.3f}}, { 2, 1, 7, 13, 14});
         createPreset("Tone - Clean + Rev", { {"bst_gain", 24.f}, {"cmp_thresh", -25.f}, {"rvb_room", 0.7f}, {"rvb_mix", 0.4f} }, { 2, 1, 7, 14 });
         createPreset("Tone - Glitter Clean", { {"bst_gain", 24.f}, {"cmp_thresh", -30.f}, {"cho_rate", 2.5f}, {"cho_depth", 0.7f}, {"cho_mix", 0.25f}, {"delay_time", 0.35f}, {"delay_mix", 0.4f} }, { 2, 1, 7, 12, 13 });
@@ -156,6 +163,17 @@ public:
         createPreset("Tone - Modern DJent", { {"ng_thresh", -25.f}, {"ng_att", 1.f}, {"ng_rel", 10.f}, {"bst_gain", 12.f}, {"drive", 95.f}, {"dist_type", 1.f}, {"eq_low", 8.f}, {"eq_mid", 4.f}, {"eq_high", 7.f} }, { 0, 2, 3, 4, 7 });
         createPreset("Tone - High Gain Lead", { {"ng_thresh", -30.f}, {"drive", 85.f}, {"dist_type", 0.f}, {"delay_time", 0.45f}, {"delay_feed", 0.3f}, {"delay_mix", 0.25f} }, { 0, 3, 4, 7, 13 });
         createPreset("Tone - Bass Synth", { {"oct_semi", -12.f}, {"oct_mix", 1.f}, {"cmp_thresh", -20.f} }, { 1, 6 });
+
+        // Up to version 2 this preset set a boost but left the Booster off. A preset saved from the plugin lists every
+        // switch, so only the untouched original is missing this one.
+        const auto quietPreset = presetDirectory.getChildFile("Buckethead - Live (Clean).xml");
+        if (auto xml = juce::parseXML(quietPreset); installedVersion < 3 && xml != nullptr && xml->getChildByAttribute("id", "byp_2") == nullptr)
+        {
+            auto* param = xml->createNewChildElement("PARAM");
+            param->setAttribute("id", "byp_2");
+            param->setAttribute("value", 0.0f);
+            if (!xml->writeTo(quietPreset)) allWritten = false;
+        }
 
         if (allWritten) versionFile.replaceWithText(juce::String(factoryVersion));
     }

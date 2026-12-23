@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cmath>
 
 class SimpleOscillator
@@ -16,10 +17,22 @@ public:
         if (currentPhase > 6.28318530718f) currentPhase -= 6.28318530718f;
 
         if (type == 0) return std::sin(currentPhase);
-        if (type == 1) return currentPhase < 3.14159265359f ? 1.0f : -1.0f;
-        return (currentPhase / 3.14159265359f) - 1.0f; // Sawtooth
+
+        // Square and saw jump, and a bare jump adds harsh tones that are not in the note (aliasing).
+        // PolyBLEP rounds off the two samples around each jump to remove most of them.
+        const float t = currentPhase / 6.28318530718f; // 0 to 1
+        const float dt = std::min(frequency / sampleRate, 0.5f);
+        if (type == 1) return (t < 0.5f ? 1.0f : -1.0f) + polyBlep(t, dt) - polyBlep(t < 0.5f ? t + 0.5f : t - 0.5f, dt);
+        return (2.0f * t) - 1.0f - polyBlep(t, dt); // Sawtooth
     }
     void reset() { currentPhase = 0.0f; }
 private:
+    static float polyBlep(float t, float dt)
+    {
+        if (t < dt) { t /= dt; return t + t - t * t - 1.0f; }
+        if (t > 1.0f - dt) { t = (t - 1.0f) / dt; return t * t + t + t + 1.0f; }
+        return 0.0f;
+    }
+
     float currentPhase = 0.0f;
 };

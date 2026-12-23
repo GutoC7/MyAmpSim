@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <cmath>
 #include <atomic>
+#include "../DSP/ParameterSmoother.h"
 #include "AudioEffect.h"
 
 // --- PEDAL 20: RING MODULATOR ---
@@ -15,35 +16,30 @@ public:
     void prepare(double sampleRate, int samplesPerBlock) override {
         currentSampleRate = sampleRate;
         phase = 0.0f;
+        smoothFreq.reset(sampleRate, 0.02);
+        smoothFreq.setCurrentAndTarget(freq->load());
     }
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
         if (isBypassed && isBypassed->load() > 0.5f) return;
 
-        float currentFreq = freq->load();
+        smoothFreq.setTargetValue(freq->load());
         float currentMix = mix->load();
-        float phaseIncrement = juce::MathConstants<float>::twoPi * currentFreq / currentSampleRate;
 
-        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
         {
-            auto* data = buffer.getWritePointer(channel);
-            float localPhase = phase;
+            const float mod = std::sin(phase);
 
-            for (int i = 0; i < buffer.getNumSamples(); ++i)
+            for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
             {
-                float inSample = data[i];
-                float mod = std::sin(localPhase);
-                float ringSample = inSample * mod;
-
-                data[i] = (inSample * (1.0f - currentMix)) + (ringSample * currentMix);
-
-                localPhase += phaseIncrement;
-                if (localPhase >= juce::MathConstants<float>::twoPi)
-                    localPhase -= juce::MathConstants<float>::twoPi;
+                auto& sample = buffer.getWritePointer(channel)[i];
+                sample = (sample * (1.0f - currentMix)) + (sample * mod * currentMix);
             }
 
-            if (channel == buffer.getNumChannels() - 1) phase = localPhase;
+            phase += juce::MathConstants<float>::twoPi * smoothFreq.getNextValue() / (float)currentSampleRate;
+            if (phase >= juce::MathConstants<float>::twoPi)
+                phase -= juce::MathConstants<float>::twoPi;
         }
     }
     juce::String getName() const override { return "RingMod"; }
@@ -51,5 +47,6 @@ public:
 private:
     std::atomic<float>* freq, * mix;
     float phase = 0.0f;
+    ParameterSmoother smoothFreq;
     double currentSampleRate = 48000.0;
 };

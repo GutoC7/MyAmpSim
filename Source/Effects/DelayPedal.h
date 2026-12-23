@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <atomic>
+#include <cmath>
 #include "../DSP/DelayLine.h"
 #include "../DSP/ParameterSmoother.h"
 #include "AudioEffect.h"
@@ -21,14 +22,14 @@ public:
         smoothDelayTime.reset(sampleRate, 0.05);
 
         // Initialize smoother with the pointer's value
-        smoothDelayTime.setCurrentAndTarget(time->load());
+        smoothDelayTime.setCurrentAndTarget(getTargetTime());
     }
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
         if (isBypassed && isBypassed->load() > 0.5f) return;
 
-        smoothDelayTime.setTargetValue(time->load());
+        smoothDelayTime.setTargetValue(getTargetTime());
         float dFeed = feed->load();
         float dMix = mix->load();
 
@@ -54,6 +55,9 @@ public:
     juce::String getName() const override { return "Delay"; }
 
 private:
+    // Rests on a whole number of samples, where reading the delay loses no treble
+    float getTargetTime() const { return (float)(std::round(time->load() * currentSampleRate) / currentSampleRate); }
+
     DelayLine delayLeft;
     DelayLine delayRight;
     ParameterSmoother smoothDelayTime;

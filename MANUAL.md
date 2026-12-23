@@ -45,7 +45,7 @@ Your mappings are saved with your DAW session and in any preset you save. Loadin
 ---
 
 ## 🗄️ 5. The Tone Vault (Presets)
-My Amp Sim comes pre-loaded with over 70 historically accurate rigs, emulating iconic guitarists like Steve Vai, EVH, and Yngwie Malmsteen.
+My Amp Sim comes pre-loaded with over 75 historically accurate rigs, emulating iconic guitarists like Steve Vai, EVH, and Yngwie Malmsteen.
 
 * **Load a Preset:** Click the blue `[ PRESETS ]` button to open the sliding side-drawer. Double-click any preset to instantly snap all 20 pedals to the correct settings and routing order.
 * **What stays put:** Switching presets leaves the master volume, the input mode and the looper alone, so a recorded loop keeps playing while you change tones. If you have not picked a cabinet yet, factory presets load a default one.
@@ -66,11 +66,11 @@ If you prefer a specific aesthetic, you can replace the dark studio gradient bac
 * **Gate / Comp / Boost:** Studio-grade dynamics processing.
 * **Distortion:** Features a 4x Oversampling engine to prevent digital aliasing. Choose between Tube, Overdrive, or Fuzz wave-shaping algorithms.
 * **Pitch / Octaver:** Polyphonic shifting utilizing a granular delay buffer and Triangle Windowing to prevent zipper noise.
-* **Chorus / Flanger / Phaser / Tremolo:** Analog-modeled modulation. The Chorus pedal utilizes a custom IIR low-pass filter on the wet signal to mimic the warmth of vintage "Bucket Brigade" chips.
-* **Auto-Wah:** An envelope-driven resonant bandpass filter. 
+* **Chorus / Flanger / Phaser / Tremolo:** Analog-modeled modulation. The Chorus pedal utilizes a custom IIR low-pass filter on the wet signal to mimic the warmth of vintage "Bucket Brigade" chips. At Chorus Mix 0 your dry sound is untouched.
+* **Auto-Wah:** A resonant bandpass filter with two modes. **LFO** sweeps by itself at the Wah LFO Rate. **Envelope** opens as you pick harder, set by Env Sensitivity, and always listens to your clean guitar, so it works anywhere in the chain.
 * **Delay / Reverb:** Time-based effects capable of everything from slapback to massive cathedral echoes.
 * **Acoustic Sim:** Hollows out magnetic pickups and injects a 3ms micro-delay to simulate the resonance of a wooden body.
-* **Guitar Synth:** AMDF-tracked monophonic synthesizer. Choose between Sine, Square, or Sawtooth oscillators.
+* **Guitar Synth:** AMDF-tracked monophonic synthesizer. Choose between Sine, Square, or Sawtooth oscillators, and turn Synth Tone down for a darker sound.
 * **Looper:** A 60-second tape machine. Features a custom state machine for seamless Stop -> Record -> Play -> Overdub transitions.
 * **Bitcrusher / Ring Mod:** Destructive retro-hardware emulation for glitchy, lo-fi textures.
 * **Cabinet (IR Loader):** A convolution engine that applies acoustic profiles to your raw signal. Use the built-in dropdown to select factory profiles, or click `LOAD .WAV IMPULSE` to import your own files.
