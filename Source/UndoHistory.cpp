@@ -109,6 +109,9 @@ juce::String UndoHistory::getRedoName()
 UndoHistory::Snapshot UndoHistory::takeSnapshot() const
 {
     Snapshot s;
+    static_assert(std::tuple_size_v<decltype(s.order)> == MyAmpSimAudioProcessor::numSlots);
+    static_assert(std::tuple_size_v<decltype(s.midiMap)> == std::tuple_size_v<decltype(processor.ccBindings)>);
+
     for (auto* param : processor.getParameters()) s.values.push_back(param->getValue());
     for (size_t i = 0; i < s.order.size(); ++i) s.order[i] = processor.routingMap[i].load();
     s.cabinet = processor.createCabinetXml()->toString();

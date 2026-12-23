@@ -99,6 +99,25 @@ private:
         return gateOpen;
     }
 
+    // This runs over 800 times for each reading, all inside one audio block, so it has to be fast.
+    // Eight running totals let the CPU add eight samples at once instead of waiting for each one.
+    static float squaredDifference(const float* a, const float* b)
+    {
+        constexpr int lanes = 8;
+        static_assert(halfWindow % lanes == 0);
+
+        float sums[lanes] = {};
+        for (int i = 0; i < halfWindow; i += lanes)
+            for (int lane = 0; lane < lanes; ++lane) {
+                const float d = a[i + lane] - b[i + lane];
+                sums[lane] += d * d;
+            }
+
+        float total = 0.0f;
+        for (const float sum : sums) total += sum;
+        return total;
+    }
+
     float detectPitch()
     {
         // Search range: ~60 Hz (Low B string) to ~1400 Hz (High frets)
@@ -107,11 +126,7 @@ private:
 
         float runningSum = 0.0f;
         for (int lag = 1; lag <= maxLag + 1; ++lag) {
-            float sum = 0.0f;
-            for (int i = 0; i < halfWindow; ++i) {
-                const float d = buffer[i] - buffer[i + lag];
-                sum += d * d;
-            }
+            const float sum = squaredDifference(buffer, buffer + lag);
             difference[lag] = sum;
             runningSum += sum;
             normalised[lag] = runningSum > 0.0f ? sum * static_cast<float>(lag) / runningSum : 1.0f;

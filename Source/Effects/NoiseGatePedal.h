@@ -3,34 +3,29 @@
 #include <atomic>
 #include "AudioEffect.h"
 
-// --- PEDAL 13: NOISE GATE ---
+// --- NOISE GATE ---
 class NoiseGatePedal : public AudioEffect
 {
 public:
-    NoiseGatePedal(std::atomic<float>* thresh, std::atomic<float>* ratio, std::atomic<float>* att, std::atomic<float>* rel)
-        : threshold(thresh), ratio(ratio), attack(att), release(rel) {
+    NoiseGatePedal(std::atomic<float>* threshParam, std::atomic<float>* ratioParam, std::atomic<float>* attParam, std::atomic<float>* relParam)
+        : threshold(threshParam), ratio(ratioParam), attack(attParam), release(relParam) {
     }
 
     void prepare(double sampleRate, int samplesPerBlock) override
     {
-        juce::dsp::ProcessSpec spec{ sampleRate, static_cast<juce::uint32>(samplesPerBlock), 2 };
-        gate.prepare(spec);
+        gate.prepare(stereoSpec(sampleRate, samplesPerBlock));
     }
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
-        if (isBypassed && isBypassed->load() > 0.5f) return;
+        if (isOff()) return;
 
         gate.setThreshold(threshold->load());
         gate.setRatio(ratio->load());
         gate.setAttack(attack->load());
         gate.setRelease(release->load());
-
-        juce::dsp::AudioBlock<float> block(buffer);
-        juce::dsp::ProcessContextReplacing<float> context(block);
-        gate.process(context);
+        processInPlace(gate, buffer);
     }
-    juce::String getName() const override { return "NoiseGate"; }
 
 private:
     juce::dsp::NoiseGate<float> gate;

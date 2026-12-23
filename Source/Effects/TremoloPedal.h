@@ -4,7 +4,7 @@
 #include "../DSP/SimpleOscillator.h"
 #include "AudioEffect.h"
 
-// --- PEDAL 3: TREMOLO ---
+// --- TREMOLO ---
 class TremoloPedal : public AudioEffect
 {
 public:
@@ -12,7 +12,7 @@ public:
         : depth(depthParam), rate(rateParam) {
     }
 
-    void prepare(double sampleRate, int samplesPerBlock) override
+    void prepare(double sampleRate, int) override
     {
         currentSampleRate = sampleRate;
         lfo.reset();
@@ -20,27 +20,22 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
-        if (isBypassed && isBypassed->load() > 0.5f) return;
+        if (isOff()) return;
 
-        float currentDepth = depth->load();
-        float currentRate = rate->load();
-        auto* leftData = buffer.getWritePointer(0);
-        auto* rightData = (buffer.getNumChannels() > 1) ? buffer.getWritePointer(1) : nullptr;
+        const float currentDepth = depth->load();
+        const float currentRate = rate->load();
 
+        auto* const* data = buffer.getArrayOfWritePointers();
         for (int i = 0; i < buffer.getNumSamples(); ++i)
         {
-            float rawLfo = lfo.process(currentSampleRate, currentRate);
-            float tremGain = 1.0f - (currentDepth * 0.5f * (1.0f + rawLfo));
-
-            leftData[i] *= tremGain;
-            if (rightData) rightData[i] *= tremGain;
+            const float rawLfo = lfo.process((float)currentSampleRate, currentRate);
+            const float gain = 1.0f - (currentDepth * 0.5f * (1.0f + rawLfo));
+            for (int channel = 0; channel < numChannels; ++channel) data[channel][i] *= gain;
         }
     }
-    juce::String getName() const override { return "Tremolo"; }
 
 private:
     SimpleOscillator lfo;
-    std::atomic<float>* depth;
-    std::atomic<float>* rate;
+    std::atomic<float>* depth, * rate;
     double currentSampleRate = 48000.0;
 };

@@ -3,7 +3,7 @@
 #include <atomic>
 #include "AudioEffect.h"
 
-// --- PEDAL 8: PHASER ---
+// --- PHASER ---
 class PhaserPedal : public AudioEffect
 {
 public:
@@ -13,16 +13,12 @@ public:
 
     void prepare(double sampleRate, int samplesPerBlock) override
     {
-        juce::dsp::ProcessSpec spec;
-        spec.sampleRate = sampleRate;
-        spec.maximumBlockSize = samplesPerBlock;
-        spec.numChannels = 2;
-        phaser.prepare(spec);
+        phaser.prepare(stereoSpec(sampleRate, samplesPerBlock));
     }
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
-        if (isBypassed && isBypassed->load() > 0.5f) return;
+        if (isOff()) return;
 
         phaser.setRate(rate->load());
         phaser.setDepth(depth->load());
@@ -30,12 +26,8 @@ public:
         phaser.setFeedback(feedback->load());
         phaser.setMix(0.5f);
 
-        juce::dsp::AudioBlock<float> block(buffer);
-        juce::dsp::ProcessContextReplacing<float> context(block);
-        phaser.process(context);
+        processInPlace(phaser, buffer);
     }
-
-    juce::String getName() const override { return "Phaser"; }
 
 private:
     juce::dsp::Phaser<float> phaser;

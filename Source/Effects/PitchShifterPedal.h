@@ -1,23 +1,23 @@
 #pragma once
 #include <JuceHeader.h>
-#include <cmath>
 #include <atomic>
+#include <cmath>
 #include "AudioEffect.h"
 
-// --- PEDAL 14: PITCH SHIFTER (Granular Tape Heads) ---
+// --- PITCH SHIFTER (Granular Tape Heads) ---
+// Two read heads run through a short recording faster or slower than it is written. They take turns:
+// each one fades out before it has to jump back, while the other is at its loudest.
 class PitchShifterPedal : public AudioEffect
 {
 public:
-    PitchShifterPedal(std::atomic<float>* shiftSemi, std::atomic<float>* mix)
-        : semitones(shiftSemi), wetMix(mix) {
+    PitchShifterPedal(std::atomic<float>* semiParam, std::atomic<float>* mixParam)
+        : semitones(semiParam), wetMix(mixParam) {
     }
 
-    void prepare(double sampleRate, int samplesPerBlock) override
+    void prepare(double sampleRate, int) override
     {
         currentSampleRate = sampleRate;
-        // A 100ms buffer is plenty of room for pitch shifting grains
-        int bufferSize = static_cast<int>(sampleRate * 0.1f);
-        delayBuffer.setSize(2, bufferSize);
+        delayBuffer.setSize(numChannels, static_cast<int>(sampleRate * 0.1f)); // 100ms is plenty of room for the grains
         delayBuffer.clear();
         writePos = 0;
         phaseA = 0.0f;
@@ -26,101 +26,66 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
-        if (isBypassed && isBypassed->load() > 0.5f) return;
+        if (isOff()) return;
 
-        float shift = semitones->load();
-        float mixVal = wetMix->load();
+        const float shift = semitones->load();
+        if (std::abs(shift) < 0.01f) return; // Nothing to shift
 
-        // If shifting by 0, just act as True Bypass to save CPU
-        if (std::abs(shift) < 0.01f) return;
-
-        // Ratio: 1.0 = normal, 2.0 = octave up, 0.5 = octave down
-        float ratio = std::pow(2.0f, shift / 12.0f);
+        const float mix = wetMix->load();
+        const float ratio = std::pow(2.0f, shift / 12.0f); // 1.0 = normal, 2.0 = octave up, 0.5 = octave down
 
         // The grain size determines the latency and low-freq response. ~40ms is standard for guitar.
-        float grainSizeSamples = currentSampleRate * 0.04f;
+        const float grainSamples = (float)(currentSampleRate * 0.04f);
+        const float phaseIncrement = (1.0f - ratio) / grainSamples; // How fast the heads move relative to the write head
 
-        // How fast the read heads move relative to the write head
-        float phaseIncrement = (1.0f - ratio) / grainSizeSamples;
+        auto* const* data = buffer.getArrayOfWritePointers();
+        auto* const* tape = delayBuffer.getArrayOfWritePointers();
 
-        // Process per channel to preserve L1 Cache speed
-        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
         {
-            auto* channelData = buffer.getWritePointer(channel);
-            auto* delayData = delayBuffer.getWritePointer(channel);
-            int bufferLength = delayBuffer.getNumSamples();
+            const Head a = headAt(phaseA, grainSamples), b = headAt(phaseB, grainSamples);
 
-            // Use local variables to guarantee Left and Right channels stay perfectly synced!
-            float localPhaseA = phaseA;
-            float localPhaseB = phaseB;
-            int localWritePos = writePos;
-
-            for (int i = 0; i < buffer.getNumSamples(); ++i)
-            {
-                float inSample = channelData[i];
-                delayData[localWritePos] = inSample;
-
-                // 1. Calculate delay times for the two read heads
-                float delayA = localPhaseA * grainSizeSamples;
-                float delayB = localPhaseB * grainSizeSamples;
-
-                // 2. Wrap the read positions around the circular buffer safely
-                float readPosA = localWritePos - delayA;
-                if (readPosA < 0.0f) readPosA += bufferLength;
-
-                float readPosB = localWritePos - delayB;
-                if (readPosB < 0.0f) readPosB += bufferLength;
-
-                // 3. Linear Interpolation for Head A (Removes Zipper Noise)
-                if (readPosA >= bufferLength) readPosA -= bufferLength; // Float rounding can land exactly on the end
-                int indexA1 = static_cast<int>(readPosA);
-                int indexA2 = indexA1 + 1;
-                if (indexA2 >= bufferLength) indexA2 -= bufferLength;
-                float fracA = readPosA - indexA1;
-                float sampleA = delayData[indexA1] * (1.0f - fracA) + delayData[indexA2] * fracA;
-
-                // 4. Linear Interpolation for Head B
-                if (readPosB >= bufferLength) readPosB -= bufferLength;
-                int indexB1 = static_cast<int>(readPosB);
-                int indexB2 = indexB1 + 1;
-                if (indexB2 >= bufferLength) indexB2 -= bufferLength;
-                float fracB = readPosB - indexB1;
-                float sampleB = delayData[indexB1] * (1.0f - fracB) + delayData[indexB2] * fracB;
-
-                // 5. Apply Triangle Windows (Fade grains out before they reset)
-                float windowA = 1.0f - std::abs(localPhaseA * 2.0f - 1.0f);
-                float windowB = 1.0f - std::abs(localPhaseB * 2.0f - 1.0f);
-
-                // Mix the heads and apply the wet/dry knob
-                float shiftedSample = (sampleA * windowA) + (sampleB * windowB);
-                channelData[i] = (inSample * (1.0f - mixVal)) + (shiftedSample * mixVal);
-
-                // 6. Advance LFO phases
-                localPhaseA += phaseIncrement;
-                if (localPhaseA >= 1.0f) localPhaseA -= 1.0f;
-                else if (localPhaseA < 0.0f) localPhaseA += 1.0f;
-
-                localPhaseB += phaseIncrement;
-                if (localPhaseB >= 1.0f) localPhaseB -= 1.0f;
-                else if (localPhaseB < 0.0f) localPhaseB += 1.0f;
-
-                // 7. Advance Write Pointer
-                localWritePos++;
-                if (localWritePos >= bufferLength) localWritePos = 0;
+            for (int channel = 0; channel < numChannels; ++channel) {
+                auto& sample = data[channel][i];
+                tape[channel][writePos] = sample;
+                const float shifted = a.read(tape[channel]) + b.read(tape[channel]);
+                sample = (sample * (1.0f - mix)) + (shifted * mix);
             }
 
-            // Once the final channel (Right) is finished, permanently update the class variables
-            if (channel == buffer.getNumChannels() - 1)
-            {
-                phaseA = localPhaseA;
-                phaseB = localPhaseB;
-                writePos = localWritePos;
-            }
+            phaseA = wrapPhase(phaseA + phaseIncrement);
+            phaseB = wrapPhase(phaseB + phaseIncrement);
+            if (++writePos >= delayBuffer.getNumSamples()) writePos = 0;
         }
     }
-    juce::String getName() const override { return "PitchShifter"; }
 
 private:
+    struct Head
+    {
+        int first, second; // The two samples it sits between
+        float fraction, gain;
+
+        float read(const float* tape) const { return (tape[first] * (1.0f - fraction) + tape[second] * fraction) * gain; }
+    };
+
+    Head headAt(float phase, float grainSamples) const
+    {
+        const int length = delayBuffer.getNumSamples();
+        float position = (float)writePos - phase * grainSamples;
+        if (position < 0.0f) position += (float)length;
+        if (position >= (float)length) position -= (float)length; // Float rounding can land exactly on the end
+
+        const int first = static_cast<int>(position);
+        const int second = first + 1 < length ? first + 1 : 0;
+        const float gain = 1.0f - std::abs(phase * 2.0f - 1.0f); // Silent at both ends of the grain
+        return { first, second, position - (float)first, gain };
+    }
+
+    static float wrapPhase(float phase)
+    {
+        if (phase >= 1.0f) return phase - 1.0f;
+        return phase < 0.0f ? phase + 1.0f : phase;
+    }
+
     juce::AudioBuffer<float> delayBuffer;
     int writePos = 0;
     float phaseA = 0.0f, phaseB = 0.5f;

@@ -3,7 +3,7 @@
 #include <atomic>
 #include "AudioEffect.h"
 
-// --- PEDAL 7: FLANGER ---
+// --- FLANGER ---
 class FlangerPedal : public AudioEffect
 {
 public:
@@ -13,17 +13,13 @@ public:
 
     void prepare(double sampleRate, int samplesPerBlock) override
     {
-        juce::dsp::ProcessSpec spec;
-        spec.sampleRate = sampleRate;
-        spec.maximumBlockSize = samplesPerBlock;
-        spec.numChannels = 2;
-        flanger.prepare(spec);
+        flanger.prepare(stereoSpec(sampleRate, samplesPerBlock));
     }
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
-        if (isBypassed && isBypassed->load() > 0.5f) return;
-        
+        if (isOff()) return;
+
         flanger.setRate(rate->load());
         flanger.setDepth(depth->load());
         flanger.setFeedback(feedback->load());
@@ -32,12 +28,8 @@ public:
         flanger.setCentreDelay(2.0f);
         flanger.setMix(0.5f);
 
-        juce::dsp::AudioBlock<float> block(buffer);
-        juce::dsp::ProcessContextReplacing<float> context(block);
-        flanger.process(context);
+        processInPlace(flanger, buffer);
     }
-
-    juce::String getName() const override { return "Flanger"; }
 
 private:
     juce::dsp::Chorus<float> flanger; // JUCEs Chorus acts as a Flanger with short delay

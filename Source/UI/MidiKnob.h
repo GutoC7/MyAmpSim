@@ -1,9 +1,10 @@
 #pragma once
 #include <JuceHeader.h>
+#include <memory>
 #include "../PluginProcessor.h"
 
 // KNOB WITH MIDI LEARN
-// Shows its MIDI controller in the corner. Right-click to learn or remove one.
+// Stays in step with its parameter, and shows its MIDI controller in the corner. Right-click to learn or remove one.
 class MidiKnob : public juce::Slider, private juce::Timer
 {
 public:
@@ -12,6 +13,7 @@ public:
     {
         setSliderStyle(juce::Slider::Rotary);
         setTextBoxStyle(juce::Slider::TextBoxBelow, false, 50, 20);
+        attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, id, *this);
         refresh();
         startTimerHz(10); // Mappings also change from the audio thread and when a session loads
     }
@@ -64,6 +66,7 @@ private:
     MyAmpSimAudioProcessor& processor;
     juce::String paramID;
     juce::RangedAudioParameter* param;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     int shownCC = -1;
     bool waiting = false;
 

@@ -29,19 +29,16 @@ MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor
         };
 
     btnBg.onClick = [this] {
-        fileChooser = std::make_unique<juce::FileChooser>("Select Background", juce::File::getSpecialLocation(juce::File::userPicturesDirectory), "*.jpg;*.jpeg;*.png");
-        fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-            [this](const juce::FileChooser& fc) {
-                if (fc.getResult().existsAsFile()) {
-                    backgroundImage = juce::ImageCache::getFromFile(fc.getResult());
-                    btnClearBg.setVisible(true); // Reveal the clear button
-                    repaint();
-                }
+        chooseFile("Select Background", juce::File::userPicturesDirectory, "*.jpg;*.jpeg;*.png", juce::FileBrowserComponent::openMode,
+            [this](const juce::File& file) {
+                backgroundImage = juce::ImageCache::getFromFile(file);
+                btnClearBg.setVisible(true); // Reveal the clear button
+                repaint();
             });
         };
 
     // 1. SETUP TOP RACK BUTTONS
-    for (int i = 0; i < 20; ++i) {
+    for (int i = 0; i < MyAmpSimAudioProcessor::numSlots; ++i) {
         auto* btn = new DraggableRackButton(MyAmpSimAudioProcessor::getPedalNames()[i], i);
         btn->currentSlotIndex = i; // Initially the slot matches ID
 
@@ -113,7 +110,7 @@ MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor
     btnTogglePresets.setColour(juce::TextButton::buttonColourId, juce::Colours::dodgerblue.withAlpha(0.5f));
     btnTogglePresets.onClick = [this] {
         // Toggle the target position on or off screen
-        targetDrawerX = (targetDrawerX < 0.0f) ? 0.0f : -250.0f;
+        targetDrawerX = (targetDrawerX < 0.0f) ? 0.0f : -(float)drawerWidth;
         if (targetDrawerX == 0.0f){
             presetDrawer->refreshPresets(); // Scan for new files when opened
             presetDrawer->toFront(false);
@@ -125,58 +122,43 @@ MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor
             loadPreset(f);
 
             // Close the drawer
-            targetDrawerX = -250.0f;
+            targetDrawerX = -(float)drawerWidth;
         });
 
     // Add the drawer last so it always draws ON TOP of the pedals
-    addChildComponent(presetDrawer.get());
-    presetDrawer->setVisible(true);
+    addAndMakeVisible(presetDrawer.get());
 
     // --- SAVE PRESET ---
     addAndMakeVisible(btnSave);
     btnSave.setColour(juce::TextButton::buttonColourId, juce::Colours::darkorange);
     btnSave.onClick = [this] {
-        fileChooser = std::make_unique<juce::FileChooser>("Save Preset", juce::File::getSpecialLocation(juce::File::userDesktopDirectory), "*.xml");
-
-        fileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-            [this](const juce::FileChooser& fc) {
-                juce::File file = fc.getResult();
-                if (file != juce::File{}) {
-                    audioProcessor.savePreset(file);
-                }
-            });
+        chooseFile("Save Preset", juce::File::userDesktopDirectory, "*.xml", juce::FileBrowserComponent::saveMode,
+            [this](const juce::File& file) { audioProcessor.savePreset(file); });
         };
 
     // --- LOAD PRESET ---
     addAndMakeVisible(btnLoad);
     btnLoad.setColour(juce::TextButton::buttonColourId, juce::Colours::darkorange);
     btnLoad.onClick = [this] {
-        fileChooser = std::make_unique<juce::FileChooser>("Load Preset", juce::File::getSpecialLocation(juce::File::userDesktopDirectory), "*.xml");
-
-        fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-            [this](const juce::FileChooser& fc) {
-                juce::File file = fc.getResult();
-                if (file.existsAsFile()) loadPreset(file);
-            });
+        chooseFile("Load Preset", juce::File::userDesktopDirectory, "*.xml", juce::FileBrowserComponent::openMode,
+            [this](const juce::File& file) { loadPreset(file); });
         };
 
     // Setup Master Vol
     addAndMakeVisible(masterVol);
-    volAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "master_vol", masterVol);
     addAndMakeVisible(presetLevel);
-    presetLevelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "preset_level", presetLevel);
 
     // 3. GENERATE PEDAL BLOCKS USING THE FACTORY
     pedalBlocks.add(new PedalUIBlock(p, { "ng_thresh", "ng_ratio", "ng_att", "ng_rel" }));
     pedalBlocks.add(new PedalUIBlock(p, { "cmp_thresh", "cmp_ratio", "cmp_att", "cmp_rel" }));
     pedalBlocks.add(new PedalUIBlock(p, { "bst_gain" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "drive" }, "dist_type", { "Tube", "Overdrive", "Fuzz", "British Amp", "High Gain" }));
+    pedalBlocks.add(new PedalUIBlock(p, { "drive" }, "dist_type"));
     pedalBlocks.add(new EqUIBlock(p)); // Passes the DSP Audio Engine reference for FFT processing
     pedalBlocks.add(new PedalUIBlock(p, { "ps_semi", "ps_mix" }));
     pedalBlocks.add(new PedalUIBlock(p, { "oct_semi", "oct_mix" }));
     cabinetBlock = new CabinetUIBlock(p);
     pedalBlocks.add(cabinetBlock);
-    pedalBlocks.add(new PedalUIBlock(p, { "wah_rate", "wah_sens", "wah_depth", "wah_q" }, "wah_mode", { "LFO", "Envelope" }));
+    pedalBlocks.add(new PedalUIBlock(p, { "wah_rate", "wah_sens", "wah_depth", "wah_q" }, "wah_mode"));
     pedalBlocks.add(new PedalUIBlock(p, { "phs_rate", "phs_depth", "phs_freq", "phs_feed" }));
     pedalBlocks.add(new PedalUIBlock(p, { "flg_rate", "flg_depth", "flg_feed" }));
     pedalBlocks.add(new PedalUIBlock(p, { "trem_depth", "trem_rate" }));
@@ -184,7 +166,7 @@ MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor
     pedalBlocks.add(new PedalUIBlock(p, { "delay_time", "delay_feed", "delay_mix" }));
     pedalBlocks.add(new PedalUIBlock(p, { "rvb_room", "rvb_damp", "rvb_mix" }));
     pedalBlocks.add(new PedalUIBlock(p, { "ac_body", "ac_air", "ac_reso" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "syn_mix", "syn_tone" }, "syn_type", { "Sine", "Square", "Saw" }));
+    pedalBlocks.add(new PedalUIBlock(p, { "syn_mix", "syn_tone" }, "syn_type"));
     pedalBlocks.add(new LooperUIBlock(p)); 
     pedalBlocks.add(new PedalUIBlock(p, { "bc_bits", "bc_down" }));
     pedalBlocks.add(new PedalUIBlock(p, { "rm_freq", "rm_mix" }));
@@ -192,6 +174,7 @@ MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor
     // Add them to the UI but keep them hidden initially
     for (auto* block : pedalBlocks) addChildComponent(block);
 
+    pedalIsOff.fill(true); // Until the timer looks
     syncRackButtonsToRoutingMap(); // The pedals may have been reordered before this window opened
     updateVisibilities();
     startTimerHz(30);
@@ -201,6 +184,18 @@ MyAmpSimEditor::~MyAmpSimEditor()
 {
     audioProcessor.setMidiLearnActive(false);
     setLookAndFeel(nullptr);
+}
+
+void MyAmpSimEditor::chooseFile(const juce::String& title, juce::File::SpecialLocationType folder, const juce::String& pattern,
+    juce::FileBrowserComponent::FileChooserFlags mode, std::function<void(const juce::File&)> onChosen)
+{
+    fileChooser = std::make_unique<juce::FileChooser>(title, juce::File::getSpecialLocation(folder), pattern);
+    fileChooser->launchAsync(mode | juce::FileBrowserComponent::canSelectFiles,
+        [mode, onChosen](const juce::FileChooser& chooser) {
+            const auto file = chooser.getResult(); // Empty after Cancel
+            const bool isSaving = mode == juce::FileBrowserComponent::saveMode;
+            if (isSaving ? file != juce::File{} : file.existsAsFile()) onChosen(file);
+        });
 }
 
 void MyAmpSimEditor::loadPreset(const juce::File& file)
@@ -270,9 +265,9 @@ void MyAmpSimEditor::togglePedal(int pedalID)
     param->endChangeGesture();
 }
 
-bool MyAmpSimEditor::syncRackButtonsToRoutingMap()
+void MyAmpSimEditor::syncRackButtonsToRoutingMap()
 {
-    if (draggedButton != nullptr) return false; // The rack is showing a preview
+    if (draggedButton != nullptr) return; // The rack is showing a preview
 
     bool anyMoved = false;
 
@@ -289,7 +284,6 @@ bool MyAmpSimEditor::syncRackButtonsToRoutingMap()
     }
 
     if (anyMoved) layoutRack(true);
-    return anyMoved;
 }
 
 void MyAmpSimEditor::movePedal(int pedalID, int toSlot)
@@ -311,6 +305,7 @@ void MyAmpSimEditor::dragPedal(DraggableRackButton& btn, juce::Point<int> mouse)
         landingSlot = -1;
         rackAnimator.cancelAnimation(&btn, false);
         btn.toFront(false);
+        updateRackColours();
     }
 
     // Away from the rack, the pedal goes back to where it came from
@@ -335,6 +330,7 @@ void MyAmpSimEditor::dropPedal()
     auto* btn = draggedButton;
     const bool moved = landingSlot != dragStartSlot;
     draggedButton = nullptr;
+    updateRackColours();
 
     if (moved) movePedal(btn->fixedPedalID, landingSlot);
     else syncRackButtonsToRoutingMap();
@@ -345,19 +341,16 @@ void MyAmpSimEditor::dropPedal()
 
 void MyAmpSimEditor::timerCallback()
 {
-    // Catches pedal orders restored by the DAW while this window is open
-    bool needsRepaint = syncRackButtonsToRoutingMap();
+    // Only repaint what changed: while you play, the meter moves 30 times a second and the rest stands still
+    syncRackButtonsToRoutingMap(); // Catches pedal orders restored by the DAW while this window is open
 
-    for (int i = 0; i < 20; ++i) {
-        auto* paramPtr = audioProcessor.apvts.getRawParameterValue("byp_" + juce::String(i));
-        if (paramPtr != nullptr) {
-            bool isOff = paramPtr->load() > 0.5f;
-            if (pedalStates[i] != isOff) {
-                pedalStates[i] = isOff;
-                needsRepaint = true;
-            }
-        }
+    bool anySwitched = false;
+    for (size_t i = 0; i < pedalIsOff.size(); ++i) {
+        const bool isOff = audioProcessor.pedalboard[i]->isBypassed->load() > 0.5f;
+        anySwitched = anySwitched || isOff != pedalIsOff[i];
+        pedalIsOff[i] = isOff;
     }
+    if (anySwitched) repaint(0, 0, getWidth(), rackHeight);
 
     if (tunerDisplay.isVisible())
         tunerDisplay.update(audioProcessor.currentPitchHz.load(), audioProcessor.inputPeak.load());
@@ -365,19 +358,15 @@ void MyAmpSimEditor::timerCallback()
     cabinetBlock->refreshIfChanged();
     refreshUndoButtons();
 
-    float peak = audioProcessor.outputPeak.load();
     // Smooth logarithmic decay for the volume meter
-    meterLevel = meterLevel * 0.85f + peak * 0.15f;
-    if (meterLevel > 0.005f || peak > 0.005f) needsRepaint = true;
+    meterLevel = meterLevel * 0.85f + audioProcessor.outputPeak.load() * 0.15f;
+    if (meterLevel > 0.005f) repaint(meterBounds().expanded(1.0f).getSmallestIntegerContainer());
 
     // Smooth slide animation for the Preset Drawer
     if (std::abs(currentDrawerX - targetDrawerX) > 0.5f) {
         currentDrawerX = currentDrawerX * 0.7f + targetDrawerX * 0.3f;
-        presetDrawer->setBounds((int)currentDrawerX, 85, 250, getHeight() - 85);
-        needsRepaint = true;
+        presetDrawer->setBounds((int)currentDrawerX, rackHeight, drawerWidth, getHeight() - rackHeight);
     }
-
-    if (needsRepaint) repaint();
 }
 
 void MyAmpSimEditor::updateVisibilities()
@@ -388,23 +377,30 @@ void MyAmpSimEditor::updateVisibilities()
     }
 
     // Dynamically re-bind the Bypass switch to the current pedal
-    juce::String bypassID = "byp_" + juce::String(currentSelectedPedalID);
-    bypassAttachment.reset();
-    bypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(audioProcessor.apvts, bypassID, bypassToggle);
+    bypassAttachment.reset(); // First, or the old pedal would follow the new one's switch
+    bypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(audioProcessor.apvts,
+        "byp_" + juce::String(currentSelectedPedalID), bypassToggle);
 
+    updateRackColours();
     resized();
+}
+
+void MyAmpSimEditor::updateRackColours()
+{
+    // Give the rack buttons a uniform, dark hardware look. Highlight blue if selected.
+    for (auto* btn : rackButtons) {
+        const auto colour = btn == draggedButton ? juce::Colour(45, 70, 95) // Solid, so it reads over its neighbours
+            : btn->fixedPedalID == currentSelectedPedalID ? juce::Colours::dodgerblue.withAlpha(0.5f)
+            : juce::Colours::black.withAlpha(0.3f);
+        btn->setColour(juce::TextButton::buttonColourId, colour);
+    }
 }
 
 void MyAmpSimEditor::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colours::darkgrey);
-    g.setColour(juce::Colours::black.withAlpha(0.6f));
-    g.fillRect(getLocalBounds().removeFromTop(80));
-    g.setColour(juce::Colours::darkred);
-    g.drawLine(0, 40, 1000, 40, 2.0f);
-
     // Draw Custom Image OR Dark Studio Gradient
     if (backgroundImage.isValid()) {
+        g.fillAll(juce::Colours::darkgrey); // Shows through images with transparent parts
         g.drawImage(backgroundImage, getLocalBounds().toFloat(), juce::RectanglePlacement::fillDestination);
     }
     else {
@@ -416,23 +412,10 @@ void MyAmpSimEditor::paint(juce::Graphics& g)
 
     // Draw Top Rack Shadow/Background
     g.setColour(juce::Colours::black.withAlpha(0.5f));
-    g.fillRect(0, 0, getWidth(), 85);
+    g.fillRect(0, 0, getWidth(), rackHeight);
     g.setColour(juce::Colours::darkred);
-    g.drawLine(0, 40, getWidth(), 40, 2.0f);
-    g.drawLine(0, 85, getWidth(), 85, 3.0f);
-
-    // Give the rack buttons a uniform, dark hardware look. Highlight blue if selected.
-    for (auto* btn : rackButtons) {
-        if (btn == draggedButton) {
-            btn->setColour(juce::TextButton::buttonColourId, juce::Colour(45, 70, 95)); // Solid, so it reads over its neighbours
-        }
-        else if (currentSelectedPedalID == btn->fixedPedalID) {
-            btn->setColour(juce::TextButton::buttonColourId, juce::Colours::dodgerblue.withAlpha(0.5f));
-        }
-        else {
-            btn->setColour(juce::TextButton::buttonColourId, juce::Colours::black.withAlpha(0.3f));
-        }
-    }
+    g.drawLine(0.0f, 40.0f, (float)getWidth(), 40.0f, 2.0f);
+    g.drawLine(0.0f, (float)rackHeight, (float)getWidth(), (float)rackHeight, 3.0f);
 
     // Outline where the dragged pedal will land
     if (draggedButton != nullptr) {
@@ -444,7 +427,6 @@ void MyAmpSimEditor::paint(juce::Graphics& g)
     }
 
     g.setColour(juce::Colours::white);
-    g.setFont(20.0f);
     g.setFont(14.0f);
     g.drawText("Preset dB", getWidth() - 198, 140, 76, 20, juce::Justification::centred);
     g.drawText("Master Vol", getWidth() - 120, 140, 76, 20, juce::Justification::centred);
@@ -454,7 +436,7 @@ void MyAmpSimEditor::paintOverChildren(juce::Graphics& g)
 {
     // glowing LEDs for active pedals in the rack
     for (auto* btn : rackButtons) {
-        bool isBypassed = pedalStates[btn->fixedPedalID];
+        const bool isBypassed = pedalIsOff[(size_t)btn->fixedPedalID];
         juce::Colour ledColor = isBypassed ? juce::Colours::darkred.withAlpha(0.3f) : juce::Colours::limegreen;
 
         // Get the button's exact coordinates and place the LED in the top-left corner
@@ -476,19 +458,19 @@ void MyAmpSimEditor::paintOverChildren(juce::Graphics& g)
     }
 
     // master volume meter (simple vertical bar on the right)
-    juce::Rectangle<float> meterBounds((float)getWidth() - 40.0f, 170.0f, 15.0f, 100.0f);
+    const auto meter = meterBounds();
 
     // Background track
     g.setColour(juce::Colours::black.withAlpha(0.8f));
-    g.fillRoundedRectangle(meterBounds, 3.0f);
+    g.fillRoundedRectangle(meter, 3.0f);
 
     // Calculate height based on volume (Capped at 1.2 for headroom visual)
-    float levelHeight = juce::jmin(meterLevel, 1.2f) / 1.2f * meterBounds.getHeight();
-    juce::Rectangle<float> fillBounds = meterBounds.withTrimmedTop(meterBounds.getHeight() - levelHeight);
+    float levelHeight = juce::jmin(meterLevel, 1.2f) / 1.2f * meter.getHeight();
+    juce::Rectangle<float> fillBounds = meter.withTrimmedTop(meter.getHeight() - levelHeight);
 
     // Gradient: Green -> Yellow -> Red (Clipping)
-    juce::ColourGradient meterGrad(juce::Colours::red, meterBounds.getX(), meterBounds.getY(),
-        juce::Colours::limegreen, meterBounds.getX(), meterBounds.getBottom(), false);
+    juce::ColourGradient meterGrad(juce::Colours::red, meter.getX(), meter.getY(),
+        juce::Colours::limegreen, meter.getX(), meter.getBottom(), false);
     meterGrad.addColour(0.3, juce::Colours::yellow);
 
     g.setGradientFill(meterGrad);
@@ -496,7 +478,7 @@ void MyAmpSimEditor::paintOverChildren(juce::Graphics& g)
 
     // Draw Chrome bezel around meter
     g.setColour(juce::Colours::grey.withAlpha(0.4f));
-    g.drawRoundedRectangle(meterBounds, 3.0f, 1.0f);
+    g.drawRoundedRectangle(meter, 3.0f, 1.0f);
 }
 
 void MyAmpSimEditor::resized()
@@ -546,6 +528,8 @@ MyAmpSimEditor::PedalOrder MyAmpSimEditor::orderWithPedalAt(int pedalID, int toS
     for (int slot = 0; slot < MyAmpSimAudioProcessor::numSlots; ++slot) order[(size_t)slot] = pedals[slot];
     return order;
 }
+
+juce::Rectangle<float> MyAmpSimEditor::meterBounds() const { return { (float)getWidth() - 40.0f, 170.0f, 15.0f, 100.0f }; }
 
 juce::Rectangle<int> MyAmpSimEditor::slotBounds(int slot) const
 {

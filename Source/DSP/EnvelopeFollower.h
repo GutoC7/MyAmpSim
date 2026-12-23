@@ -1,22 +1,24 @@
 #pragma once
 #include <cmath>
 
+// Follows how loud the signal is
 class EnvelopeFollower
 {
 public:
-    float process(float sample, float attackMs, float releaseMs, float sampleRate)
+    void prepare(double sampleRate, float attackMs, float releaseMs)
     {
-        float absSample = std::abs(sample);
-        float attackCoef = std::exp(-1.0f / (attackMs * 0.001f * sampleRate));
-        float releaseCoef = std::exp(-1.0f / (releaseMs * 0.001f * sampleRate));
+        attackCoef = std::exp(-1.0f / (attackMs * 0.001f * (float)sampleRate));
+        releaseCoef = std::exp(-1.0f / (releaseMs * 0.001f * (float)sampleRate));
+    }
 
-        if (absSample > envelope)
-            envelope = attackCoef * envelope + (1.0f - attackCoef) * absSample;
-        else
-            envelope = releaseCoef * envelope + (1.0f - releaseCoef) * absSample;
-
+    float process(float sample)
+    {
+        const float level = std::abs(sample);
+        const float coef = level > envelope ? attackCoef : releaseCoef;
+        envelope = coef * envelope + (1.0f - coef) * level;
         return envelope;
     }
+
 private:
-    float envelope = 0.0f;
+    float attackCoef = 0.0f, releaseCoef = 0.0f, envelope = 0.0f;
 };

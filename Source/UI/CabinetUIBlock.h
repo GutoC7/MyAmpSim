@@ -3,6 +3,7 @@
 #include <memory>
 #include "BinaryData.h"
 #include "../PluginProcessor.h"
+#include "PedalChassis.h"
 
 // CUSTOM CABINET UI BLOCK
 class CabinetUIBlock : public juce::Component
@@ -70,15 +71,7 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        auto area = getLocalBounds().reduced(5);
-        g.setColour(juce::Colours::black.withAlpha(0.6f));
-        g.fillRoundedRectangle(area.translated(4, 5).toFloat(), 10.0f);
-
-        juce::ColourGradient pedalGrad(juce::Colour(60, 65, 70), 0, 0, juce::Colour(20, 22, 25), 0, (float)area.getHeight(), false);
-        g.setGradientFill(pedalGrad);
-        g.fillRoundedRectangle(area.toFloat(), 10.0f);
-        g.setColour(juce::Colours::grey.withAlpha(0.3f));
-        g.drawRoundedRectangle(area.toFloat(), 10.0f, 1.5f);
+        paintPedalChassis(g, *this);
 
         g.setColour(juce::Colours::white);
         g.setFont(juce::Font(18.0f, juce::Font::bold));

@@ -3,34 +3,29 @@
 #include <atomic>
 #include "AudioEffect.h"
 
-// --- PEDAL 10: COMPRESSOR ---
+// --- COMPRESSOR ---
 class CompressorPedal : public AudioEffect
 {
 public:
-    CompressorPedal(std::atomic<float>* thresh, std::atomic<float>* ratio, std::atomic<float>* att, std::atomic<float>* rel)
-        : threshold(thresh), ratio(ratio), attack(att), release(rel) {
+    CompressorPedal(std::atomic<float>* threshParam, std::atomic<float>* ratioParam, std::atomic<float>* attParam, std::atomic<float>* relParam)
+        : threshold(threshParam), ratio(ratioParam), attack(attParam), release(relParam) {
     }
 
     void prepare(double sampleRate, int samplesPerBlock) override
     {
-        juce::dsp::ProcessSpec spec{ sampleRate, static_cast<juce::uint32>(samplesPerBlock), 2 };
-        comp.prepare(spec);
+        comp.prepare(stereoSpec(sampleRate, samplesPerBlock));
     }
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
-        if (isBypassed && isBypassed->load() > 0.5f) return;
-        
+        if (isOff()) return;
+
         comp.setThreshold(threshold->load());
         comp.setRatio(ratio->load());
         comp.setAttack(attack->load());
         comp.setRelease(release->load());
-
-        juce::dsp::AudioBlock<float> block(buffer);
-        juce::dsp::ProcessContextReplacing<float> context(block);
-        comp.process(context);
+        processInPlace(comp, buffer);
     }
-    juce::String getName() const override { return "Compressor"; }
 
 private:
     juce::dsp::Compressor<float> comp;

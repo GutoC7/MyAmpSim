@@ -6,7 +6,7 @@
 #include "../DSP/ParameterSmoother.h"
 #include "AudioEffect.h"
 
-// --- PEDAL 1: MULTI-DISTORTION (Upgraded with 4x Oversampling) ---
+// --- MULTI-DISTORTION (Upgraded with 4x Oversampling) ---
 class DistortionPedal : public AudioEffect
 {
 public:
@@ -25,7 +25,7 @@ public:
 
         // Bypassed audio is delayed by the same amount, so the latency reported to the DAW is always true
         latencySamples = juce::roundToInt(oversampler.getLatencyInSamples());
-        dryDelay.setSize(2, juce::jmax(1, latencySamples));
+        dryDelay.setSize(numChannels, juce::jmax(1, latencySamples));
         dryDelay.clear();
         dryDelayPos = 0;
         wasBypassed = true;
@@ -39,7 +39,7 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
-        const bool bypassed = isBypassed && isBypassed->load() > 0.5f;
+        const bool bypassed = isOff();
         processDryDelay(buffer, bypassed);
 
         if (bypassed) {
@@ -79,7 +79,6 @@ public:
             }
             for (size_t channel = 0; channel < upsampledBlock.getNumChannels(); ++channel)
             {
-                // Uses the exact same MultiDistortion logic, just running at 4x the speed
                 auto& sample = upsampledBlock.getChannelPointer(channel)[i];
                 sample = isAmp ? amp.process((int)channel, sample, ampGain)
                                : MultiDistortion::process(sample, currentDrive, currentType);
@@ -89,8 +88,6 @@ public:
         // 3. DOWNSAMPLE: Filter out the high-frequency garbage and return to original sample rate
         oversampler.processSamplesDown(block);
     }
-
-    juce::String getName() const override { return "Distortion"; }
 
 private:
     std::atomic<float>* drive;
@@ -111,7 +108,7 @@ private:
         if (latencySamples <= 0) return;
 
         int pos = dryDelayPos;
-        for (int channel = 0; channel < juce::jmin(2, buffer.getNumChannels()); ++channel)
+        for (int channel = 0; channel < numChannels; ++channel)
         {
             auto* data = buffer.getWritePointer(channel);
             auto* delayData = dryDelay.getWritePointer(channel);
