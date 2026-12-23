@@ -10,6 +10,10 @@ on:
   pull_request:
     paths: [Android/**, .github/workflows/android.yml]
   workflow_dispatch: # Adds a "Run workflow" button
+  workflow_call: # build.yml runs this for a release
+    secrets:
+      MYAMPSIM_ANDROID_KEY:
+      MYAMPSIM_ANDROID_KEY_PASSWORD:
 
 permissions:
   contents: read
@@ -22,6 +26,12 @@ jobs:
       KEY: ${{ secrets.MYAMPSIM_ANDROID_KEY }} # The key file as base64
       MYAMPSIM_KEY_PASSWORD: ${{ secrets.MYAMPSIM_ANDROID_KEY_PASSWORD }}
     steps:
+      - name: Check that a release can be signed
+        if: startsWith(github.ref, 'refs/tags/') && (env.KEY == '' || env.MYAMPSIM_KEY_PASSWORD == '')
+        run: |
+          echo "::error::Add the secrets MYAMPSIM_ANDROID_KEY and MYAMPSIM_ANDROID_KEY_PASSWORD in the repository's Settings, then re-run the failed jobs."
+          exit 1
+
       - uses: actions/checkout@v7
 
       - name: Build

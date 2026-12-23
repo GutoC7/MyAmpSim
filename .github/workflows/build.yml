@@ -1,6 +1,7 @@
 # Builds and tests the Windows and Mac versions on GitHub's own computers, which is free for public repositories.
 # The downloads are at the bottom of each run in the Actions tab, under "Artifacts".
-# Pushing a tag such as v1.0.0 also prepares a release with both downloads. It stays a draft until someone publishes it.
+# Pushing a tag such as v1.0.0 also builds the Android app and prepares a release with all three downloads.
+# It stays a draft until someone publishes it.
 name: Build
 
 on:
@@ -89,9 +90,16 @@ jobs:
       - name: Run the tests
         run: ctest --test-dir build --output-on-failure
 
+  android:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/android.yml
+    secrets:
+      MYAMPSIM_ANDROID_KEY: ${{ secrets.MYAMPSIM_ANDROID_KEY }}
+      MYAMPSIM_ANDROID_KEY_PASSWORD: ${{ secrets.MYAMPSIM_ANDROID_KEY_PASSWORD }}
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, macos]
+    needs: [windows, macos, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write # To create the draft release
@@ -99,7 +107,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
-          skip-decompress: true # Keep the zips as zips
+          skip-decompress: true # Keep the zips and the Android app as they are
 
       - name: Prepare a draft release
         env:
@@ -112,6 +120,8 @@ jobs:
 
           **Mac with an Apple chip (M1 or newer):** download `MyAmpSim-macOS.zip`. macOS blocks the app the first time. The "Installing on a Mac" chapter of the included `MANUAL.md` shows how to allow it.
 
+          **Android phone or tablet (Android 8 or newer):** the optional remote control for the computer program. Download `MyAmpSimRemote.apk` on the device, open it, and allow installing unknown apps when Android asks. The "Phone and tablet remote" part of `MANUAL.md` shows how to connect it.
+
           Each zip has the standalone app and the VST3 plugin for DAWs. The guitar cabinet sounds come from the AC30BMS Impulse Response Pack by km.202257.
           EOF
-          gh release create "$TAG" MyAmpSim-Windows.zip MyAmpSim-macOS.zip --verify-tag --draft --title "My Amp Sim $TAG" --notes-file notes.md --generate-notes
+          gh release create "$TAG" MyAmpSim-Windows.zip MyAmpSim-macOS.zip MyAmpSimRemote.apk --verify-tag --draft --title "My Amp Sim $TAG" --notes-file notes.md --generate-notes
