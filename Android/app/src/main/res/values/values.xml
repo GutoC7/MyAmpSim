@@ -1,24 +1,62 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">My Amp Sim</string>
-    <string name="searching">Looking for My Amp Sim on this network…</string>
-    <string name="found">Tap your computer to connect.</string>
-    <string name="help">On the computer, open My Amp Sim, click the small phone button and turn on phone control. This device has to be on the same Wi-Fi as the computer.</string>
-    <string name="address_label">Not in the list? Type the address shown on the computer.</string>
+    <string name="subtitle">Phone and tablet remote</string>
+    <string name="searching">Looking for your computer…</string>
+    <string name="found">Tap your computer to connect</string>
+    <string name="step_1">Open My Amp Sim on your computer.</string>
+    <string name="step_2">Click the small phone button there, and tick <b>Allow phone and tablet control</b>.</string>
+    <string name="step_3">Connect this device to the same Wi-Fi.</string>
+    <string name="type_address">Type the address instead</string>
+    <string name="address_label">The address is shown on the computer, under the pairing code.</string>
     <string name="address_hint">192.168.0.10:51800</string>
     <string name="connect">Connect</string>
     <string name="bad_address">That is not an address. It looks like 192.168.0.10:51800.</string>
     <string name="no_answer">No answer from %1$s. Is phone control still on?</string>
-
     <string name="page_stopped">The control screen stopped working. Connect again to reopen it.</string>
 
+    <!-- The same colours as the control screen (style.css) -->
     <color name="background">#16191C</color>
     <color name="icon_background">#16191C</color>
+    <color name="panel">#1B1F23</color>
+    <color name="raised">#292E34</color>
+    <color name="edge">#3A4149</color>
+    <color name="text">#F1F4F6</color>
+    <color name="dim">#A3ADB6</color>
+    <color name="accent">#26DCF0</color>
+    <color name="orange">#FF9626</color>
+    <color name="problem">#FF8A73</color>
 
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
-        <item name="android:colorAccent">#26DCF0</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:textColorPrimary">@color/text</item>
         <item name="android:windowBackground">@color/background</item>
-        <item name="android:statusBarColor">@color/background</item>
-        <item name="android:navigationBarColor">@color/background</item>
+        <item name="android:statusBarColor">#23282D</item>
+        <item name="android:navigationBarColor">#0A0C0F</item>
+    </style>
+
+    <style name="Step">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:paddingTop">9dp</item>
+        <item name="android:paddingBottom">9dp</item>
+    </style>
+    <style name="StepNumber">
+        <item name="android:layout_width">30dp</item>
+        <item name="android:layout_height">30dp</item>
+        <item name="android:layout_marginEnd">14dp</item>
+        <item name="android:background">@drawable/step_number</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textColor">@color/accent</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="StepText">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">16sp</item>
     </style>
 </resources>
