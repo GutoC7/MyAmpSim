@@ -18,16 +18,52 @@ public:
     std::atomic<float> inputPeak{ 0.0f }; // Tracks the raw guitar level, before any pedal
 
     // --- MIDI LEARN SYSTEM ---
-    std::atomic<int> lastMovedCC{ -1 }; // Remembers the physical knob you just touched
+    // In learn mode, clicking a knob makes it wait for the next controller you move.
+    // Moving the controller first and then clicking the knob works too.
+    std::array<std::atomic<juce::RangedAudioParameter*>, 128> ccBindings{}; // Fast lookup array, shared by the UI and audio threads
     std::atomic<bool> isMidiLearnActive{ false }; // Flag controlled by the UI
-    std::array<std::atomic<juce::RangedAudioParameter*>, 128> ccBindings{}; // Fast lookup array, written by the UI and read by the audio thread
+    std::atomic<juce::RangedAudioParameter*> learnTarget{ nullptr }; // The knob waiting for a controller
+    std::atomic<int> lastMovedCC{ -1 }; // Moved in learn mode, but not mapped yet
+    std::atomic<int> lastLearnedCC{ -1 }; // Ignored above, so a pedal still settling is not mapped twice
+
+    void setMidiLearnActive(bool active)
+    {
+        learnTarget.store(nullptr);
+        lastMovedCC.store(-1);
+        lastLearnedCC.store(-1);
+        isMidiLearnActive.store(active);
+    }
+
+    // Called when a knob is clicked in learn mode
+    void learnParameter(const juce::String& paramID)
+    {
+        auto* param = apvts.getParameter(paramID);
+        const int cc = lastMovedCC.exchange(-1);
+        if (cc >= 0) assignCC(cc, param);
+        else learnTarget.store(param);
+    }
 
     // Safely binds a physical CC number to an APVTS parameter ID
-    void bindCC(int ccNumber, const juce::String& paramID)
+    void bindCC(int ccNumber, const juce::String& paramID) { assignCC(ccNumber, apvts.getParameter(paramID)); }
+
+    void unbindParameter(const juce::String& paramID)
     {
-        if (ccNumber >= 0 && ccNumber < 128) {
-            ccBindings[(size_t)ccNumber].store(apvts.getParameter(paramID));
-        }
+        auto* param = apvts.getParameter(paramID);
+        for (auto& binding : ccBindings)
+            if (binding.load() == param) binding.store(nullptr);
+    }
+
+    void unbindAll()
+    {
+        for (auto& binding : ccBindings) binding.store(nullptr);
+    }
+
+    // -1 when the parameter has no controller
+    int findCC(const juce::RangedAudioParameter* param) const
+    {
+        for (size_t cc = 0; cc < ccBindings.size(); ++cc)
+            if (ccBindings[cc].load() == param) return (int)cc;
+        return -1;
     }
 
     // --- FFT VISUALIZER TUNNEL ---
@@ -230,8 +266,9 @@ public:
                 int cc = msg.getControllerNumber();
                 float val = msg.getControllerValue() / 127.0f; // Normalize 0-127 into 0.0-1.0
 
-                // 1. Remember this CC in case the user is trying to "Learn" a new mapping
-                lastMovedCC.store(cc);
+                // 1. In learn mode, give it to the waiting knob, or remember it for the next knob clicked
+                if (auto* waiting = learnTarget.exchange(nullptr)) assignCC(cc, waiting);
+                else if (isMidiLearnActive.load() && cc != lastLearnedCC.load()) lastMovedCC.store(cc);
 
                 // 2. If it's already mapped, physically turn the parameter under the hood!
                 if (cc >= 0 && cc < (int)ccBindings.size()) {
@@ -348,6 +385,16 @@ public:
     }
 
 private:
+    // Each knob has one controller, so a new one replaces the old. Never allocates: the audio thread uses it too.
+    void assignCC(int cc, juce::RangedAudioParameter* param)
+    {
+        if (cc < 0 || cc >= (int)ccBindings.size() || param == nullptr) return;
+        for (auto& binding : ccBindings)
+            if (binding.load() == param) binding.store(nullptr);
+        ccBindings[(size_t)cc].store(param);
+        lastLearnedCC.store(cc);
+    }
+
     std::atomic<float>* inputMode = apvts.getRawParameterValue("input_mode");
 
     // --- SAVING AND LOADING (the only place that reads or writes the state XML) ---

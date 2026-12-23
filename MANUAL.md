@@ -25,10 +25,14 @@ Unlike physical pedalboards, you are not restricted by cables. My Amp Sim featur
 My Amp Sim is designed for live performance. You can map any physical MIDI controller (expression pedals, mod-wheels, or keyboard knobs) to any knob on the screen.
 
 **How to map a controller:**
-1. Wiggle the physical knob or rock the expression pedal on your MIDI hardware.
-2. Click the `[ MIDI LEARN ]` toggle on the UI.
-3. Click and drag the knob on the screen you want to control (e.g., the Wah pedal sweep). 
-4. Uncheck `[ MIDI LEARN ]`. Your mappings are saved with your DAW session and in any preset you save. Loading a preset that has no mappings keeps your current ones.
+1. Click the `[ MIDI LEARN ]` toggle on the UI.
+2. Click the knob on the screen you want to control. It shows `Move MIDI` while it waits.
+3. Wiggle the physical knob or rock the expression pedal on your MIDI hardware. The knob now shows its controller number, such as `CC 11`.
+4. Repeat for other knobs, then uncheck `[ MIDI LEARN ]`.
+
+You can also right-click any knob to learn a controller, remove it, or remove all mappings. Each knob has one controller, so a new one replaces the old.
+
+Your mappings are saved with your DAW session and in any preset you save. Loading a preset that has no mappings keeps your current ones.
 
 ---
 
@@ -41,10 +45,11 @@ My Amp Sim is designed for live performance. You can map any physical MIDI contr
 ---
 
 ## 🗄️ 5. The Tone Vault (Presets)
-My Amp Sim comes pre-loaded with over 65 historically accurate rigs, emulating iconic guitarists like Steve Vai, EVH, and Yngwie Malmsteen.
+My Amp Sim comes pre-loaded with over 70 historically accurate rigs, emulating iconic guitarists like Steve Vai, EVH, and Yngwie Malmsteen.
 
 * **Load a Preset:** Click the blue `[ PRESETS ]` button to open the sliding side-drawer. Double-click any preset to instantly snap all 20 pedals to the correct settings and routing order.
 * **What stays put:** Switching presets leaves the master volume, the input mode and the looper alone, so a recorded loop keeps playing while you change tones. If you have not picked a cabinet yet, factory presets load a default one.
+* **Updates:** When a new version of the plugin brings new presets, they are added the first time it opens. Presets you changed or deleted stay that way.
 * **Save a Preset:** Dial in your perfect tone and click the orange `[ SAVE PRESET ]` button. Your routing map, knob positions, cabinet and MIDI mappings will be safely written to an XML file on your hard drive.
 * **Reset:** Panic button. Click the dark red `[ RESET ALL SETTINGS ]` button to instantly wipe the board clean and return every parameter to default.
 
