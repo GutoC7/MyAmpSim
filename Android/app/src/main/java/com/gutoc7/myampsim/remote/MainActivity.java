@@ -16,6 +16,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -115,7 +116,7 @@ public final class MainActivity extends Activity {
         addressBox.setSingleLine();
         addressBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         addressBox.setImeOptions(EditorInfo.IME_ACTION_GO);
-        addressBox.setText(settings.getString(LAST_ADDRESS, ""));
+        addressBox.setText(pageAddress.isEmpty() ? settings.getString(LAST_ADDRESS, "") : pageAddress);
         addressBox.setOnEditorActionListener((view, action, event) -> {
             openTypedAddress();
             return true;
@@ -250,6 +251,15 @@ public final class MainActivity extends Activity {
             view.post(() -> {
                 if (view == page) leavePage(problem);
             });
+        }
+
+        // Android runs the page in a process of its own, and may end it to free memory. Without this, the app would close too.
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            if (view != page) return true;
+            if (detail.didCrash()) leavePage(getString(R.string.page_stopped));
+            else openPage(pageAddress);
+            return true;
         }
     }
 

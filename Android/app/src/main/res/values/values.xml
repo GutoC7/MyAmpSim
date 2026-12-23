@@ -10,6 +10,8 @@
     <string name="bad_address">That is not an address. It looks like 192.168.0.10:51800.</string>
     <string name="no_answer">No answer from %1$s. Is phone control still on?</string>
 
+    <string name="page_stopped">The control screen stopped working. Connect again to reopen it.</string>
+
     <color name="background">#16191C</color>
     <color name="icon_background">#16191C</color>
 

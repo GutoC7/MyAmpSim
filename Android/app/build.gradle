@@ -10,8 +10,8 @@ android {
         applicationId = 'com.gutoc7.myampsim.remote'
         minSdk = 26 // Android 8
         targetSdk = 34
-        versionCode = 1 // Raise this for every new version, or Android refuses the update
-        versionName = '1.0'
+        versionCode = 2 // Raise this for every new version, or Android refuses the update
+        versionName = '1.0.1'
     }
 
     // Updates only install over the app if they are signed with the same key.
