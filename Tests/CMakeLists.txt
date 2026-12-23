@@ -21,4 +21,10 @@ target_link_libraries(MyAmpSimTests PRIVATE
     juce::juce_recommended_config_flags
     MyAmpSimBinaryData)
 
+# The tests keep whole processors on the stack, and Windows only gives a program 1 MB unless told otherwise.
+# Linux and macOS give 8 MB.
+if(MSVC)
+    target_link_options(MyAmpSimTests PRIVATE /STACK:8388608)
+endif()
+
 add_test(NAME MyAmpSimTests COMMAND MyAmpSimTests)

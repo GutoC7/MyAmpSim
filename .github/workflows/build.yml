@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   windows:
-    runs-on: windows-2025
+    runs-on: windows-2022 # Has Visual Studio 2022. The 2026 compiler (19.52) on windows-2025 crashes on the tests.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -41,10 +41,8 @@ jobs:
           archive: false # Already a zip
           if-no-files-found: error
 
-      # Built after the plugin and one file at a time: Microsoft's compiler crashed here when everything was built at once
+      # Built after the upload, so a problem in the tests doesn't cost you the download
       - name: Build the tests
-        env:
-          _CL_: /MP1 # Extra compiler option, which replaces JUCE's /MP (one compiler per processor core)
         run: cmake --build build --config Release --target MyAmpSimTests
 
       - name: Run the tests
