@@ -30,6 +30,7 @@ void operator delete(void* p, size_t) noexcept { std::free(p); }
 
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/PresetFactory.h"
 
 class MyAmpSimTests : public juce::UnitTest
 {

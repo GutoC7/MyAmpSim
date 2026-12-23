@@ -34,9 +34,12 @@ juce_add_plugin(MyAmpSim
     ICON_BIG "Resources/icon.png"
 )
 
-# link C++ file
+# link C++ files
 target_sources(MyAmpSim PRIVATE
-    Source/PluginProcessor.cpp)
+    Source/PluginProcessor.cpp
+    Source/PluginState.cpp
+    Source/PluginParameters.cpp
+    Source/PluginEditor.cpp)
 
 # There is no VST2 version to stay compatible with. Without this, JUCE refuses to compile the VST3
 target_compile_definitions(MyAmpSim PUBLIC JUCE_VST3_CAN_REPLACE_VST2=0)
