@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # The oldest macOS the Mac version runs on. Without this it only runs on the version it was built on, or newer.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest supported macOS")
 
-project(MyAmpSim VERSION 1.0.0)
+project(MyAmpSim VERSION 1.0.1)
 
 add_subdirectory(JUCE)
 
