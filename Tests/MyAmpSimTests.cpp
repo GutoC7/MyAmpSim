@@ -31,6 +31,8 @@ void operator delete(void* p, size_t) noexcept { std::free(p); }
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
 #include "../Source/PresetFactory.h"
+#include "../Source/DSP/DelayLine.h"
+#include "../Source/DSP/SimpleOscillator.h"
 
 class MyAmpSimTests : public juce::UnitTest
 {
@@ -57,11 +59,17 @@ public:
         testPresetSwitching();
         testCabinetAndMidiState();
         testPresetInstaller();
+        testKnobSmoothing();
+        testDelayQuality();
+        testChorusMix();
+        testAutoWah();
+        testSynthQuality();
     }
 
 private:
     using Processor = MyAmpSimAudioProcessor;
-    enum Pedal { eq = 4, dist = 3, acoustic = 15, synth = 16, looper = 17, crusher = 18, chorus = 12, reverb = 14 };
+    enum Pedal { eq = 4, dist = 3, acoustic = 15, synth = 16, looper = 17, crusher = 18, chorus = 12, reverb = 14,
+                 booster = 2, wah = 8, delay = 13, ringMod = 19 };
 
     juce::MidiBuffer noMidi;
 
@@ -117,6 +125,7 @@ private:
                 sine.fill(b);
                 set(p, "eq_low", (float)(block % 10)); // Keep the filter knobs moving
                 set(p, "ac_body", (float)(block % 10));
+                set(p, "wah_mode", (float)(block % 2));
                 numAllocations = 0;
                 countAllocations = block > 10;
                 p.processBlock(b, noMidi);
@@ -682,7 +691,9 @@ private:
     void testPresetInstaller()
     {
         const juce::StringArray added { "AC-DC", "EVH - Spanish Fly", "Pink Floyd - Animals",
-                                        "Steve Vai - Tender Surrender (Dist)", "Tone - Sitar Simulator" };
+                                        "Steve Vai - Tender Surrender (Dist)", "Tone - Sitar Simulator",
+                                        "Steve Vai - Bad Horsie", "Steve Vai - Tender Surrender (Clean)", "EVH - Cathedral",
+                                        "Jason Becker - Perspective", "Tone - Pipe Organ" };
         const auto folder = juce::File::createTempFile("presets");
         folder.createDirectory();
         const auto preset = [&](const juce::String& name) { return folder.getChildFile(name + ".xml"); };
@@ -707,6 +718,27 @@ private:
         expect(!preset("Bon Jovi").existsAsFile());
         expectEquals(preset("Aerosmith").loadFileAsString(), juce::String("edited"));
         expectEquals(preset("EVH - Spanish Fly").loadFileAsString(), juce::String("mine"));
+
+        beginTest("Preset installer: the quiet Buckethead preset is repaired, unless you saved your own");
+        const auto buckethead = preset("Buckethead - Live (Clean)");
+        const auto original = "<Parameters><PARAM id=\"bst_gain\" value=\"20\"/><PARAM id=\"byp_1\" value=\"0\"/></Parameters>";
+        const auto saved = "<Parameters><PARAM id=\"bst_gain\" value=\"20\"/><PARAM id=\"byp_2\" value=\"1\"/></Parameters>";
+        for (bool untouched : { true, false }) {
+            buckethead.replaceWithText(untouched ? original : saved);
+            folder.getChildFile("factory-version.txt").replaceWithText("2");
+            PresetFactory::installDefaultPresets(folder);
+            const auto xml = juce::parseXML(buckethead);
+            const auto* bypass = xml->getChildByAttribute("id", "byp_2");
+            expect(bypass != nullptr && bypass->getDoubleAttribute("value") == (untouched ? 0.0 : 1.0));
+        }
+
+        beginTest("Preset installer: Pipe Organ plays the synth first");
+        {
+            Processor p;
+            p.loadPresetSilently(preset("Tone - Pipe Organ"));
+            expectEquals(p.routingMap[0].load(), (int) synth);
+            expectEquals(p.routingMap[3].load(), (int) reverb);
+        }
 
         beginTest("Restored presets: every setting exists and is in range, and the level is usable");
         preset("EVH - Spanish Fly").deleteFile();
@@ -750,6 +782,150 @@ private:
             expect(level > -30.0 && level < 0.0, name + ": " + juce::String(level, 1) + " dB");
         }
         folder.deleteRecursively();
+    }
+
+    // Plays a sine and returns the largest jump in slope: a click shows up as a high number
+    static float roughness(Processor& p, double hz, const juce::String& knob, float from, float to)
+    {
+        set(p, knob, from);
+        prepare(p, 48000.0, 128);
+        juce::AudioBuffer<float> b(2, 128);
+        juce::MidiBuffer midi;
+        Sine sine{ 48000.0, hz };
+        float worst = 0.0f, last = 0.0f, last2 = 0.0f;
+        for (int block = 0; block < 60; ++block) {
+            if (block == 30) set(p, knob, to);
+            sine.fill(b);
+            p.processBlock(b, midi);
+            for (int i = 0; i < 128; ++i) {
+                const float s = b.getSample(0, i);
+                if (block >= 20) worst = juce::jmax(worst, std::abs(s - 2.0f * last + last2));
+                last2 = last;
+                last = s;
+            }
+        }
+        return worst;
+    }
+
+    void testKnobSmoothing()
+    {
+        beginTest("Turning a knob fast does not click");
+        struct Case { int pedal; const char* knob; float from, to; };
+        for (auto c : { Case{ -1, "master_vol", 0.0f, 1.0f }, Case{ booster, "bst_gain", 0.0f, 12.0f }, Case{ dist, "drive", 1.0f, 3.0f } }) {
+            Processor moving, still;
+            if (c.pedal >= 0) { turnOn(moving, c.pedal); turnOn(still, c.pedal); }
+            const float clean = roughness(still, 100.0, c.knob, c.to, c.to);
+            expectLessThan(roughness(moving, 100.0, c.knob, c.from, c.to), clean * 1.5f + 0.001f, c.knob);
+        }
+    }
+
+    void testDelayQuality()
+    {
+        beginTest("Delay: a moving delay time stays smooth and keeps the treble");
+        DelayLine line;
+        line.prepare(48000.0);
+        float worst = 0.0f, last = 0.0f, last2 = 0.0f;
+        for (int i = 0; i < 48000; ++i) {
+            const float out = line.process(std::sin(0.0131f * (float)(i % 480000)), 0.0f, 0.3f + 0.0000005f * (float)i, 48000.0f);
+            if (i > 20000) worst = juce::jmax(worst, std::abs(out - 2.0f * last + last2));
+            last2 = last;
+            last = out;
+        }
+        expectLessThan(worst, 0.001f); // Whole-sample steps gave about 0.013
+
+        line.prepare(48000.0);
+        float peak = 0.0f;
+        for (int i = 0; i < 48000; ++i) {
+            const float out = line.process(std::sin(juce::MathConstants<float>::twoPi * 0.125f * (float)(i % 8)), 0.0f, 0.30001f, 48000.0f);
+            if (i > 30000) peak = juce::jmax(peak, std::abs(out));
+        }
+        expectGreaterThan(peak, 0.9f); // 6 kHz, halfway between two samples
+    }
+
+    void testChorusMix()
+    {
+        beginTest("Chorus at mix 0 leaves the guitar untouched");
+        Processor p, bypassed;
+        set(p, "cho_mix", 0.0f);
+        prepare(p);
+        prepare(bypassed);
+        turnOn(p, chorus);
+        juce::AudioBuffer<float> wet(2, 128), dry(2, 128);
+        Sine a{ 48000.0, 8000.0 }, c{ 48000.0, 8000.0 };
+        for (int block = 0; block < 20; ++block) {
+            a.fill(wet);
+            c.fill(dry);
+            p.processBlock(wet, noMidi);
+            bypassed.processBlock(dry, noMidi);
+            for (int i = 0; i < 128; ++i) expectWithinAbsoluteError(wet.getSample(0, i), dry.getSample(0, i), 0.0001f);
+        }
+    }
+
+    // Level of a high tone through the wah while the guitar is loud or soft
+    float wahLevel(float mode, float loudness)
+    {
+        Processor p;
+        prepare(p, 48000.0, 512);
+        turnOn(p, wah);
+        set(p, "wah_mode", mode);
+        set(p, "wah_depth", 1.0f);
+        juce::AudioBuffer<float> b(2, 512);
+        Sine sine{ 48000.0, 2000.0 };
+        float peak = 0.0f;
+        for (int block = 0; block < 100; ++block) {
+            sine.fill(b);
+            b.applyGain(loudness);
+            p.processBlock(b, noMidi);
+            if (block > 40) peak = juce::jmax(peak, b.getMagnitude(0, 512));
+        }
+        return peak / loudness;
+    }
+
+    void testAutoWah()
+    {
+        beginTest("Auto-Wah: envelope mode opens with harder picking, LFO mode ignores it");
+        expectGreaterThan(wahLevel(1.0f, 1.0f), 5.0f * wahLevel(1.0f, 0.01f));
+        expectWithinAbsoluteError(wahLevel(0.0f, 1.0f), wahLevel(0.0f, 0.01f), 0.05f);
+    }
+
+    void testSynthQuality()
+    {
+        beginTest("Synth: far fewer harsh tones on high notes, and Tone darkens the sound");
+        for (int type : { 1, 2 }) {
+            // 48000 / 20.5: every true harmonic lands on a multiple of hz, everything else is aliasing
+            const double hz = 48000.0 / 20.5;
+            SimpleOscillator osc;
+            std::vector<float> x;
+            for (int i = 0; i < 4100; ++i) x.push_back(osc.process(48000.0f, (float)hz, type));
+            double total = 0.0, harmonics = 0.0;
+            for (float v : x) total += v * v;
+            double mean = 0.0;
+            for (float v : x) mean += v;
+            total -= mean * mean / (double)x.size();
+            for (int h = 1; h * hz < 24000.0; ++h) {
+                double s = 0.0, c = 0.0;
+                for (size_t i = 0; i < x.size(); ++i) { const double w = juce::MathConstants<double>::twoPi * h * hz / 48000.0 * (double)i; s += x[i] * std::sin(w); c += x[i] * std::cos(w); }
+                harmonics += 2.0 * (s * s + c * c) / (double)x.size();
+            }
+            const double aliasDb = 10.0 * std::log10((total - harmonics) / total);
+            expectLessThan(aliasDb, -25.0, "waveform " + juce::String(type) + ": " + juce::String(aliasDb, 1) + " dB");
+        }
+
+        float levels[2];
+        for (int bright : { 0, 1 }) {
+            Processor p;
+            prepare(p, 48000.0, 512);
+            turnOn(p, synth);
+            set(p, "syn_mix", 1.0f);
+            set(p, "syn_tone", (float)bright);
+            juce::MidiBuffer note;
+            note.addEvent(juce::MidiMessage::noteOn(1, 81, (juce::uint8)100), 0);
+            juce::AudioBuffer<float> b(2, 512);
+            Sine sine{ 48000.0, 196.0 };
+            for (int block = 0; block < 40; ++block) { sine.fill(b); p.processBlock(b, block == 0 ? note : noMidi); }
+            levels[bright] = b.getRMSLevel(0, 0, 512);
+        }
+        expectGreaterThan(levels[1], 4.0f * levels[0]);
     }
 };
 

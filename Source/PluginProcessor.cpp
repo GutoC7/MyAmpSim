@@ -83,7 +83,8 @@ MyAmpSimAudioProcessor::MyAmpSimAudioProcessor()
     pedalboard.push_back(std::make_unique<CabinetPedal>());
 
     // 8-19: Modulation, Time, and Synths (Bottom Row)
-    pedalboard.push_back(std::make_unique<AutoWahPedal>(apvts.getRawParameterValue("wah_rate"), apvts.getRawParameterValue("wah_depth"), apvts.getRawParameterValue("wah_q")));
+    pedalboard.push_back(std::make_unique<AutoWahPedal>(apvts.getRawParameterValue("wah_rate"), apvts.getRawParameterValue("wah_depth"), apvts.getRawParameterValue("wah_q"),
+        apvts.getRawParameterValue("wah_mode"), apvts.getRawParameterValue("wah_sens"), guitarInput));
     pedalboard.push_back(std::make_unique<PhaserPedal>(apvts.getRawParameterValue("phs_rate"), apvts.getRawParameterValue("phs_depth"), apvts.getRawParameterValue("phs_freq"), apvts.getRawParameterValue("phs_feed")));
     pedalboard.push_back(std::make_unique<FlangerPedal>(apvts.getRawParameterValue("flg_rate"), apvts.getRawParameterValue("flg_depth"), apvts.getRawParameterValue("flg_feed")));
     pedalboard.push_back(std::make_unique<TremoloPedal>(apvts.getRawParameterValue("trem_depth"), apvts.getRawParameterValue("trem_rate")));
@@ -91,7 +92,7 @@ MyAmpSimAudioProcessor::MyAmpSimAudioProcessor()
     pedalboard.push_back(std::make_unique<DelayPedal>(apvts.getRawParameterValue("delay_time"), apvts.getRawParameterValue("delay_feed"), apvts.getRawParameterValue("delay_mix")));
     pedalboard.push_back(std::make_unique<ReverbPedal>(apvts.getRawParameterValue("rvb_room"), apvts.getRawParameterValue("rvb_damp"), apvts.getRawParameterValue("rvb_mix")));
     pedalboard.push_back(std::make_unique<AcousticSimPedal>(apvts.getRawParameterValue("ac_body"), apvts.getRawParameterValue("ac_air"), apvts.getRawParameterValue("ac_reso")));
-    pedalboard.push_back(std::make_unique<GuitarSynthPedal>(apvts.getRawParameterValue("syn_type"), apvts.getRawParameterValue("syn_mix"), &currentPitchHz, &midiPitchHz));
+    pedalboard.push_back(std::make_unique<GuitarSynthPedal>(apvts.getRawParameterValue("syn_type"), apvts.getRawParameterValue("syn_mix"), apvts.getRawParameterValue("syn_tone"), &currentPitchHz, &midiPitchHz));
     pedalboard.push_back(std::make_unique<LooperPedal>(apvts.getRawParameterValue("loop_state"), apvts.getRawParameterValue("loop_level")));
     pedalboard.push_back(std::make_unique<BitcrusherPedal>(apvts.getRawParameterValue("bc_bits"), apvts.getRawParameterValue("bc_down")));
     pedalboard.push_back(std::make_unique<RingModPedal>(apvts.getRawParameterValue("rm_freq"), apvts.getRawParameterValue("rm_mix")));
@@ -115,6 +116,11 @@ MyAmpSimAudioProcessor::MyAmpSimAudioProcessor()
 void MyAmpSimAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     tuner.prepare(sampleRate);
+
+    guitarInput.setSize(1, samplesPerBlock);
+    guitarInput.clear();
+    masterGain.reset(sampleRate, 0.02);
+    masterGain.setCurrentAndTargetValue(apvts.getRawParameterValue("master_vol")->load());
 
     // Prepare every pedal in the chain
     for (auto& pedal : pedalboard)
@@ -180,6 +186,10 @@ void MyAmpSimAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     if (!keepStereoInput && buffer.getNumChannels() > 1)
         buffer.copyFrom(1, 0, buffer, 0, 0, buffer.getNumSamples());
 
+    // (avoidReallocating = true: this only allocates if the host exceeds its own maximum block size)
+    guitarInput.setSize(1, buffer.getNumSamples(), false, false, true);
+    guitarInput.copyFrom(0, 0, buffer, 0, 0, buffer.getNumSamples());
+
     inputPeak.store(buffer.getMagnitude(0, 0, buffer.getNumSamples()));
 
     auto* readPointer = buffer.getReadPointer(0);
@@ -210,7 +220,8 @@ void MyAmpSimAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         }
     }
 
-    buffer.applyGain(apvts.getRawParameterValue("master_vol")->load());
+    masterGain.setTargetValue(apvts.getRawParameterValue("master_vol")->load());
+    masterGain.applyGain(buffer, buffer.getNumSamples());
 
     // Calculate the maximum volume of this block and send it to the UI
     float currentPeak = buffer.getMagnitude(0, buffer.getNumSamples());

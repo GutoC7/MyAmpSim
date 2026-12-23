@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <atomic>
+#include "../DSP/ParameterSmoother.h"
 #include "AudioEffect.h"
 
 // --- PEDAL 6: CHORUS (Analog BBD Emulation) ---
@@ -21,6 +22,9 @@ public:
 
         // Analog Emulation: Roll off the harsh digital highs on the wet chorus signal
         *warmthFilter.state = *juce::dsp::IIR::Coefficients<float>::makeLowPass(sampleRate, 3000.0f, 0.707f);
+
+        smoothMix.reset(sampleRate, 0.02);
+        smoothMix.setCurrentAndTarget(mix->load());
     }
 
     void process(juce::AudioBuffer<float>& buffer) override
@@ -29,7 +33,7 @@ public:
 
         chorus.setRate(rate->load());
         chorus.setDepth(depth->load());
-        chorus.setMix(mix->load());
+        chorus.setMix(1.0f); // Only the chorus. The dry signal is added back below, untouched by the warmth filter
         chorus.setCentreDelay(15.0f); // 15ms is the classic Boss CE-2 sweet spot
         chorus.setFeedback(0.0f);
 
@@ -48,13 +52,14 @@ public:
         warmthFilter.process(context);
 
         // 4. Mix the warm, dark chorus back in with the pristine dry signal
-        for (int channel = 0; channel < buffer.getNumChannels(); ++channel) {
-            auto* outData = buffer.getWritePointer(channel);
-            const auto* dryData = dryBuffer.getReadPointer(channel);
+        smoothMix.setTargetValue(mix->load());
+        for (int i = 0; i < buffer.getNumSamples(); ++i) {
+            // The "Mix" knob goes from the pristine dry signal to an equal blend, where a chorus is at its deepest
+            const float wetGain = 0.5f * smoothMix.getNextValue();
 
-            for (int i = 0; i < buffer.getNumSamples(); ++i) {
-                // The "Mix" knob balances the pristine dry signal with the warm chorused signal
-                outData[i] = (dryData[i] * 0.5f) + (outData[i] * 0.5f);
+            for (int channel = 0; channel < buffer.getNumChannels(); ++channel) {
+                auto& out = buffer.getWritePointer(channel)[i];
+                out = (dryBuffer.getReadPointer(channel)[i] * (1.0f - wetGain)) + (out * wetGain);
             }
         }
     }
@@ -65,5 +70,6 @@ private:
     juce::dsp::Chorus<float> chorus;
     juce::AudioBuffer<float> dryBuffer;
     juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>> warmthFilter;
+    ParameterSmoother smoothMix;
     std::atomic<float>* rate, * depth, * mix;
 };

@@ -126,6 +126,9 @@ public:
     bool loadPresetSilently(const juce::File& presetFile);
 
 private:
+    juce::AudioBuffer<float> guitarInput; // The signal before any pedal, for the envelope mode of the Auto-Wah
+    juce::SmoothedValue<float> masterGain;
+
     // Each knob has one controller, so a new one replaces the old. Never allocates: the audio thread uses it too.
     void assignCC(int cc, juce::RangedAudioParameter* param);
 

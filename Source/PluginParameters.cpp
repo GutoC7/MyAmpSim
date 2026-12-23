@@ -33,9 +33,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout MyAmpSimAudioProcessor::crea
     layout.add(std::make_unique<juce::AudioParameterFloat>("phs_freq", "Phaser Center Freq", 100.0f, 2000.0f, 500.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>("phs_feed", "Phaser Feedback", -0.9f, 0.9f, 0.3f));
     // Auto-Wah
-    layout.add(std::make_unique<juce::AudioParameterFloat>("wah_rate", "Wah Rate", 0.1f, 10.0f, 2.0f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>("wah_rate", "Wah LFO Rate", 0.1f, 10.0f, 2.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>("wah_depth", "Wah Depth", 0.0f, 1.0f, 0.8f));
     layout.add(std::make_unique<juce::AudioParameterFloat>("wah_q", "Wah Resonance", 1.0f, 10.0f, 5.0f));
+    // LFO sweeps by itself at the LFO rate. Envelope follows how hard you pick, and uses the sensitivity instead.
+    layout.add(std::make_unique<juce::AudioParameterChoice>("wah_mode", "Wah Mode", juce::StringArray{ "LFO", "Envelope" }, 0));
+    layout.add(std::make_unique<juce::AudioParameterFloat>("wah_sens", "Env Sensitivity", 0.0f, 1.0f, 0.5f));
     // Compressor
     layout.add(std::make_unique<juce::AudioParameterFloat>("cmp_thresh", "Threshold", -60.0f, 0.0f, -20.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>("cmp_ratio", "Ratio", 1.0f, 20.0f, 4.0f));
@@ -71,6 +74,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout MyAmpSimAudioProcessor::crea
     // Synth
     layout.add(std::make_unique<juce::AudioParameterChoice>("syn_type", "Waveform", juce::StringArray{ "Sine", "Square", "Saw" }, 1));
     layout.add(std::make_unique<juce::AudioParameterFloat>("syn_mix", "Synth Mix", 0.0f, 1.0f, 0.5f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>("syn_tone", "Synth Tone", 0.0f, 1.0f, 1.0f));
 
     // Looper 
     layout.add(std::make_unique<juce::AudioParameterChoice>("loop_state", "State", juce::StringArray{ "Stop", "Record", "Play", "Dub" }, 0));
