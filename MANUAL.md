@@ -1,6 +1,6 @@
 # 🎸 My Amp Sim - Official User Manual
 
-Welcome to **My Amp Sim (V1.0)**, a hardware-accelerated, zero-latency digital guitar rig. This manual covers everything from basic signal routing to live-performance MIDI integration.
+Welcome to **My Amp Sim (V1.0)**, a low-latency digital guitar rig. This manual covers everything from basic signal routing to live-performance MIDI integration.
 
 ---
 
@@ -93,7 +93,7 @@ If you prefer a specific aesthetic, you can replace the dark studio gradient bac
 * **Auto-Wah:** A resonant bandpass filter with two modes. **LFO** sweeps by itself at the Wah LFO Rate. **Envelope** opens as you pick harder, set by Env Sensitivity, and always listens to your clean guitar, so it works anywhere in the chain.
 * **Delay / Reverb:** Time-based effects capable of everything from slapback to massive cathedral echoes.
 * **Acoustic Sim:** Hollows out magnetic pickups and injects a 3ms micro-delay to simulate the resonance of a wooden body.
-* **Guitar Synth:** AMDF-tracked monophonic synthesizer. Choose between Sine, Square, or Sawtooth oscillators, and turn Synth Tone down for a darker sound.
+* **Guitar Synth:** Monophonic synthesizer that follows the note you play, or a MIDI key. Choose between Sine, Square, or Sawtooth oscillators, and turn Synth Tone down for a darker sound.
 * **Looper:** A 60-second tape machine. Features a custom state machine for seamless Stop -> Record -> Play -> Overdub transitions.
 * **Bitcrusher / Ring Mod:** Destructive retro-hardware emulation for glitchy, lo-fi textures.
 * **Cabinet (IR Loader):** A convolution engine that applies acoustic profiles to your raw signal. Use the built-in dropdown to select factory profiles, or click `LOAD .WAV IMPULSE` to import your own files.
