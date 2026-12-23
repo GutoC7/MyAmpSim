@@ -4,7 +4,7 @@
 #include "CustomUI.h"
 
 // THE MAIN EDITOR
-class MyAmpSimEditor : public juce::AudioProcessorEditor, public juce::Timer, public juce::DragAndDropContainer
+class MyAmpSimEditor : public juce::AudioProcessorEditor, public juce::Timer
 {
 public:
     MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor(&p), audioProcessor(p)
@@ -61,10 +61,9 @@ public:
                 repaint();
                 };
 
-            // Swap the routing when dragged and dropped
-            btn->onSwap = [this](int fromSlot, int toSlot) {
-                swapRouting(fromSlot, toSlot);
-                };
+            // Make room for the pedal while it is dragged, and move it when it is dropped
+            btn->onDragMove = [this, btn](juce::Point<int> mouse) { dragPedal(*btn, mouse); };
+            btn->onDragEnd = [this] { dropPedal(); };
 
             addAndMakeVisible(btn);
             rackButtons.add(btn);
@@ -75,8 +74,9 @@ public:
         addAndMakeVisible(bypassToggle);
 
         tunerToggle.setButtonText("SHOW TUNER");
-        tunerToggle.onClick = [this] { repaint(); };
+        tunerToggle.onClick = [this] { tunerDisplay.setVisible(tunerToggle.getToggleState()); };
         addAndMakeVisible(tunerToggle);
+        addChildComponent(tunerDisplay);
 
         btnMidiLearn.setButtonText("MIDI LEARN");
         btnMidiLearn.onClick = [this] {
@@ -165,10 +165,8 @@ public:
         pedalBlocks.add(new EqUIBlock(p)); // Passes the DSP Audio Engine reference for FFT processing
         pedalBlocks.add(new PedalUIBlock(p, { "ps_semi", "ps_mix" }));
         pedalBlocks.add(new PedalUIBlock(p, { "oct_semi", "oct_mix" }));
-        pedalBlocks.add(new CabinetUIBlock(
-            [this](const juce::File& file) { audioProcessor.loadCabinetIR(file); }, // Custom IR lambda
-            [this](int index) { audioProcessor.loadBuiltInIR(index); }             // Factory IR lambda
-        ));
+        cabinetBlock = new CabinetUIBlock(p);
+        pedalBlocks.add(cabinetBlock);
         pedalBlocks.add(new PedalUIBlock(p, { "wah_rate", "wah_depth", "wah_q" }));
         pedalBlocks.add(new PedalUIBlock(p, { "phs_rate", "phs_depth", "phs_freq", "phs_feed" }));
         pedalBlocks.add(new PedalUIBlock(p, { "flg_rate", "flg_depth", "flg_feed" }));
@@ -211,6 +209,8 @@ public:
     // Moves every rack button to the slot where the audio engine has its pedal. Returns true if any moved.
     bool syncRackButtonsToRoutingMap()
     {
+        if (draggedButton != nullptr) return false; // The rack is showing a preview
+
         bool anyMoved = false;
 
         for (auto* btn : rackButtons) {
@@ -225,20 +225,59 @@ public:
             }
         }
 
-        if (anyMoved) resized();
+        if (anyMoved) layoutRack(true);
         return anyMoved;
     }
 
-    void swapRouting(int slotA, int slotB)
+    // Takes a pedal out of the chain and puts it back in at another slot. The pedals in between shift along.
+    void movePedal(int pedalID, int toSlot)
     {
-        // 1. Swap the internal audio processor routing map (thread safe bc exceptions bit my ass last time)
-        int dspPedalA = audioProcessor.routingMap[slotA].load();
-        int dspPedalB = audioProcessor.routingMap[slotB].load();
-        audioProcessor.routingMap[slotA].store(dspPedalB);
-        audioProcessor.routingMap[slotB].store(dspPedalA);
+        const auto order = orderWithPedalAt(pedalID, toSlot);
+        for (int slot = 0; slot < MyAmpSimAudioProcessor::numSlots; ++slot)
+            audioProcessor.routingMap[slot].store(order[(size_t)slot]);
 
-        // 2. Move the UI buttons to match
         syncRackButtonsToRoutingMap();
+    }
+
+    // --- DRAGGING A PEDAL ---
+    void dragPedal(DraggableRackButton& btn, juce::Point<int> mouse)
+    {
+        if (draggedButton == nullptr) {
+            draggedButton = &btn;
+            dragStartSlot = btn.currentSlotIndex;
+            landingSlot = -1;
+            rackAnimator.cancelAnimation(&btn, false);
+            btn.toFront(false);
+        }
+
+        // Away from the rack, the pedal goes back to where it came from
+        const int slot = slotAt(mouse);
+        const int newLandingSlot = slot >= 0 ? slot : dragStartSlot;
+
+        if (newLandingSlot != landingSlot) {
+            landingSlot = newLandingSlot;
+            const auto order = orderWithPedalAt(btn.fixedPedalID, landingSlot);
+            for (auto* other : rackButtons)
+                for (int s = 0; s < MyAmpSimAudioProcessor::numSlots; ++s)
+                    if (order[(size_t)s] == other->fixedPedalID) other->currentSlotIndex = s;
+            layoutRack(true);
+        }
+        repaint();
+    }
+
+    void dropPedal()
+    {
+        if (draggedButton == nullptr) return;
+
+        auto* btn = draggedButton;
+        const bool moved = landingSlot != dragStartSlot;
+        draggedButton = nullptr;
+
+        if (moved) movePedal(btn->fixedPedalID, landingSlot);
+        else syncRackButtonsToRoutingMap();
+
+        layoutRack(true); // Glide into the outline
+        repaint();
     }
 
     void timerCallback() override
@@ -257,11 +296,10 @@ public:
             }
         }
 
-        float currentHz = audioProcessor.currentPitchHz.load();
-        if (std::abs(currentHz - lastHz) > 1.0f) {
-            lastHz = currentHz;
-            needsRepaint = true;
-        }
+        if (tunerDisplay.isVisible())
+            tunerDisplay.update(audioProcessor.currentPitchHz.load(), audioProcessor.inputPeak.load());
+
+        cabinetBlock->refreshIfChanged();
 
         float peak = audioProcessor.outputPeak.load();
         // Smooth logarithmic decay for the volume meter
@@ -321,12 +359,24 @@ public:
 
         // Give the rack buttons a uniform, dark hardware look. Highlight blue if selected.
         for (auto* btn : rackButtons) {
-            if (currentSelectedPedalID == btn->fixedPedalID) {
+            if (btn == draggedButton) {
+                btn->setColour(juce::TextButton::buttonColourId, juce::Colour(45, 70, 95)); // Solid, so it reads over its neighbours
+            }
+            else if (currentSelectedPedalID == btn->fixedPedalID) {
                 btn->setColour(juce::TextButton::buttonColourId, juce::Colours::dodgerblue.withAlpha(0.5f));
             }
             else {
                 btn->setColour(juce::TextButton::buttonColourId, juce::Colours::black.withAlpha(0.3f));
             }
+        }
+
+        // Outline where the dragged pedal will land
+        if (draggedButton != nullptr) {
+            const auto outline = slotBounds(landingSlot).toFloat().reduced(1.0f);
+            g.setColour(juce::Colours::cyan.withAlpha(0.15f));
+            g.fillRoundedRectangle(outline, 5.0f);
+            g.setColour(juce::Colours::cyan);
+            g.drawRoundedRectangle(outline, 5.0f, 2.0f);
         }
 
         g.setColour(juce::Colours::white);
@@ -336,31 +386,6 @@ public:
 
     void paintOverChildren(juce::Graphics& g) override
     {
-        // TUNER SCREEN 
-        if (tunerToggle.getToggleState())
-        {
-            // Sits under the master volume, clear of every control
-            const int tunerX = getWidth() - 190, tunerY = 280;
-            juce::Rectangle<float> tunerBounds((float)tunerX, (float)tunerY, 130.0f, 80.0f);
-
-            g.setColour(juce::Colours::black.withAlpha(0.85f));
-            g.fillRoundedRectangle(tunerBounds, 5.0f);
-
-            g.setColour(juce::Colours::limegreen.withAlpha(0.5f));
-            g.drawRoundedRectangle(tunerBounds, 5.0f, 2.0f);
-
-            juce::String noteName = "--";
-            if (lastHz > 40.0f) {
-                int midiNote = std::round(69 + 12 * std::log2(lastHz / 440.0));
-                juce::StringArray notes = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-                noteName = notes[midiNote % 12];
-                g.setFont(15.0f);
-                g.drawText(juce::String(lastHz, 1) + " Hz", tunerX, tunerY + 40, 130, 30, juce::Justification::centred);
-            }
-            g.setFont(30.0f);
-            g.drawText(noteName, tunerX, tunerY, 130, 50, juce::Justification::centred);
-        }
-        
         // glowing LEDs for active pedals in the rack
         for (auto* btn : rackButtons) {
             bool isBypassed = pedalStates[btn->fixedPedalID];
@@ -370,6 +395,9 @@ public:
             auto bounds = btn->getBounds();
             float ledX = (float)bounds.getX() + 6.0f;
             float ledY = (float)bounds.getY() + 6.0f;
+
+            // Don't shine through the pedal being dragged on top
+            if (draggedButton != nullptr && btn != draggedButton && draggedButton->getBounds().contains((int)ledX, (int)ledY)) continue;
 
             // Draw Bloom/Glow if Active
             if (!isBypassed) {
@@ -407,26 +435,8 @@ public:
 
     void resized() override
     {
-        // 1. Dynamic Rack Buttons (Scale width evenly across the new window size)
-        int topWidth = getWidth() / 10;
-        int botWidth = getWidth() / 10;
-
-        for (int slot = 0; slot < 20; ++slot)
-        {
-            DraggableRackButton* btnToDraw = nullptr;
-            for (auto* btn : rackButtons) {
-                if (btn->currentSlotIndex == slot) { btnToDraw = btn; break; }
-            }
-
-            if (btnToDraw) {
-                if (slot < 10) {
-                    btnToDraw->setBounds(juce::Rectangle<int>(slot * topWidth, 0, topWidth, 40).reduced(2));
-                }
-                else {
-                    btnToDraw->setBounds(juce::Rectangle<int>((slot - 10) * botWidth, 40, botWidth, 40).reduced(2));
-                }
-            }
-        }
+        // 1. Dynamic Rack Buttons
+        layoutRack(false);
 
         // 2. Global Controls (Anchored to the left)
         bypassToggle.setBounds(20, 100, 100, 30);
@@ -456,6 +466,7 @@ public:
 
         // 3. Output Controls (Anchored to the Right and Bottom Edges)
         masterVol.setBounds(getWidth() - 150, 170, 100, 100);
+        tunerDisplay.setBounds(getWidth() - 196, 275, 152, 95); // Under the master volume, clear of every control
         btnClearBg.setBounds(getWidth() - 40, getHeight() - 75, 30, 30);
         btnBg.setBounds(getWidth() - 40, getHeight() - 40, 30, 30);
     }
@@ -468,9 +479,55 @@ public:
     juce::TextButton btnBg{ "BG" }, btnClearBg{ "X" };
 
 private:
+    using PedalOrder = std::array<int, MyAmpSimAudioProcessor::numSlots>;
+
+    // The current pedal order, with one pedal moved to another slot
+    PedalOrder orderWithPedalAt(int pedalID, int toSlot) const
+    {
+        juce::Array<int> pedals;
+        for (auto& slot : audioProcessor.routingMap)
+            if (slot.load() != pedalID) pedals.add(slot.load());
+        pedals.insert(toSlot, pedalID);
+
+        PedalOrder order;
+        for (int slot = 0; slot < MyAmpSimAudioProcessor::numSlots; ++slot) order[(size_t)slot] = pedals[slot];
+        return order;
+    }
+
+    // Two rows of ten, scaled to the window
+    juce::Rectangle<int> slotBounds(int slot) const
+    {
+        const int width = getWidth() / 10;
+        return juce::Rectangle<int>((slot % 10) * width, (slot / 10) * 40, width, 40).reduced(2);
+    }
+
+    // -1 when the mouse is well away from the rack
+    int slotAt(juce::Point<int> mouse) const
+    {
+        if (mouse.y < -30 || mouse.y > 110) return -1;
+        const int column = juce::jlimit(0, 9, mouse.x / juce::jmax(1, getWidth() / 10));
+        return column + (mouse.y >= 40 ? 10 : 0);
+    }
+
+    void layoutRack(bool animate)
+    {
+        for (auto* btn : rackButtons) {
+            if (btn == draggedButton) continue; // It follows the mouse
+            const auto bounds = slotBounds(btn->currentSlotIndex);
+
+            if (animate) {
+                if (rackAnimator.getComponentDestination(btn) != bounds)
+                    rackAnimator.animateComponent(btn, bounds, 1.0f, 150, false, 1.0, 0.0);
+            }
+            else {
+                rackAnimator.cancelAnimation(btn, false);
+                btn->setBounds(bounds);
+            }
+        }
+    }
+
     MyAmpSimAudioProcessor& audioProcessor;
     int currentSelectedPedalID = 0; // Tracks which pedal's knobs are visible
-    float lastHz = 0.0f;
     float meterLevel = 0.0f; // Smooths out the meter animation
     float targetDrawerX = -250.0f; // Hidden off-screen by default
     float currentDrawerX = -250.0f;
@@ -482,7 +539,13 @@ private:
     };
 
     juce::OwnedArray<DraggableRackButton> rackButtons;
+    juce::ComponentAnimator rackAnimator;
+    DraggableRackButton* draggedButton = nullptr; // Only set while a pedal is being dragged
+    int dragStartSlot = 0, landingSlot = 0;
+
     juce::OwnedArray<juce::Component> pedalBlocks;
+    CabinetUIBlock* cabinetBlock = nullptr; // Owned by pedalBlocks
+    TunerDisplay tunerDisplay;
 
     juce::TextButton killAllButton;
     juce::ToggleButton bypassToggle, tunerToggle, btnMidiLearn, stereoToggle;

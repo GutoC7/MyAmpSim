@@ -16,7 +16,7 @@ The UI is divided into three main sections:
 Unlike physical pedalboards, you are not restricted by cables. My Amp Sim features a fully dynamic **20-slot routing matrix**.
 
 * **To view a pedal:** Click any of the 20 buttons in the top rack to bring its controls to the main screen.
-* **To rearrange your signal chain:** Click and hold a pedal in the top rack, drag it over another pedal, and release. The Audio Engine will instantly swap their positions in the DSP thread without dropping your audio.
+* **To rearrange your signal chain:** Click and hold a pedal in the top rack, and drag it along the rack. The other pedals slide aside and a blue outline shows where it will land when you release. Drop it away from the rack to put it back.
 * **To bypass a pedal:** Click the `[ PEDAL OFF ]` checkbox on the left side of the screen, or double-click the pedal's button in the rack. A glowing LED will turn red when a pedal is bypassed.
 
 ---
@@ -28,12 +28,12 @@ My Amp Sim is designed for live performance. You can map any physical MIDI contr
 1. Wiggle the physical knob or rock the expression pedal on your MIDI hardware.
 2. Click the `[ MIDI LEARN ]` toggle on the UI.
 3. Click and drag the knob on the screen you want to control (e.g., the Wah pedal sweep). 
-4. Uncheck `[ MIDI LEARN ]`. Your hardware is now permanently bound to that parameter.
+4. Uncheck `[ MIDI LEARN ]`. Your mappings are saved with your DAW session and in any preset you save. Loading a preset that has no mappings keeps your current ones.
 
 ---
 
 ## 📊 4. Real-Time Audio Visualizer & Tuner
-* **The Tuner:** Click `[ SHOW TUNER ]` to activate the heads-up display. The tuner utilizes an advanced **AMDF (Average Magnitude Difference Function)** algorithm for highly stable, low-latency pitch detection.
+* **The Tuner:** Click `[ SHOW TUNER ]` to activate the heads-up display. The dots show how far off the note is (10 cents each), and the arrow shows whether to tune up or down. Everything turns green when the string is in tune. The input level is shown at the bottom: if it says "weak", turn up the gain on your audio interface.
 * **The EQ Visualizer:** Click the `EQ` pedal in the top rack. The dark glass screen features a dual-graph display:
   * **Cyan Graph (Top):** A real-time FFT Spectrum Analyzer showing your exact frequency curve.
   * **Green Graph (Bottom):** A time-domain Oscilloscope showing the physical shape of your audio waveform, allowing you to visually see when your signal begins to clip.
@@ -44,7 +44,8 @@ My Amp Sim is designed for live performance. You can map any physical MIDI contr
 My Amp Sim comes pre-loaded with over 65 historically accurate rigs, emulating iconic guitarists like Steve Vai, EVH, and Yngwie Malmsteen.
 
 * **Load a Preset:** Click the blue `[ PRESETS ]` button to open the sliding side-drawer. Double-click any preset to instantly snap all 20 pedals to the correct settings and routing order.
-* **Save a Preset:** Dial in your perfect tone and click the orange `[ SAVE PRESET ]` button. Your routing map and knob positions will be safely written to an XML file on your hard drive.
+* **What stays put:** Switching presets leaves the master volume, the input mode and the looper alone, so a recorded loop keeps playing while you change tones. If you have not picked a cabinet yet, factory presets load a default one.
+* **Save a Preset:** Dial in your perfect tone and click the orange `[ SAVE PRESET ]` button. Your routing map, knob positions, cabinet and MIDI mappings will be safely written to an XML file on your hard drive.
 * **Reset:** Panic button. Click the dark red `[ RESET ALL SETTINGS ]` button to instantly wipe the board clean and return every parameter to default.
 
 ---

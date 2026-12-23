@@ -15,6 +15,7 @@ public:
     std::atomic<float> currentPitchHz{ 0.0f }; // So the GUI can read it
     std::atomic<float> midiPitchHz{ 0.0f };   // Tracks the MIDI keyboard
     std::atomic<float> outputPeak{ 0.0f }; // Tracks the master output volume
+    std::atomic<float> inputPeak{ 0.0f }; // Tracks the raw guitar level, before any pedal
 
     // --- MIDI LEARN SYSTEM ---
     std::atomic<int> lastMovedCC{ -1 }; // Remembers the physical knob you just touched
@@ -60,40 +61,57 @@ public:
         fifo[fifoIndex++] = sample;
     }
 
-    // Safely searches the pedalboard for the Cabinet and loads the IR
+    // --- CABINET ---
+    enum class CabinetSource { none, factory, file };
+
+    // Loads the user's own .wav. If the file is gone, its path is still remembered so nothing is lost on the next save.
     void loadCabinetIR(const juce::File& file)
     {
-        for (auto& pedal : pedalboard) {
-            if (pedal->getName() == "Cab") {
-                // Cast the generic base class back into a CabinetPedal to access its custom function
-                if (auto* cab = dynamic_cast<CabinetPedal*>(pedal.get())) {
-                    cab->loadImpulseResponse(file);
-                }
-                break;
-            }
-        }
+        const bool found = file.existsAsFile();
+        if (found) getCabinet().loadImpulseResponse(file);
+        else getCabinet().clearImpulseResponse();
+        rememberCabinet(CabinetSource::file, file.getFullPathName(), !found);
     }
 
-    // Safely loads a built-in factory IR from RAM using its dynamic index
+    // Loads a built-in factory IR from RAM using its dynamic index
     void loadBuiltInIR(int index)
     {
-        // 1. Ensure the requested index actually exists in memory
         if (index < 0 || index >= BinaryData::namedResourceListSize) return;
 
-        // 2. Fetch the memory block directly from the BinaryData array
         int dataSizeInBytes = 0;
         const char* resourceData = BinaryData::getNamedResource(BinaryData::namedResourceList[index], dataSizeInBytes);
+        if (resourceData == nullptr) return;
 
-        if (resourceData != nullptr) {
-            for (auto& pedal : pedalboard) {
-                if (pedal->getName() == "Cab") {
-                    if (auto* cab = dynamic_cast<CabinetPedal*>(pedal.get())) {
-                        cab->loadImpulseResponseFromMemory(resourceData, static_cast<size_t>(dataSizeInBytes));
-                    }
-                    break;
-                }
-            }
-        }
+        getCabinet().loadImpulseResponseFromMemory(resourceData, static_cast<size_t>(dataSizeInBytes));
+        rememberCabinet(CabinetSource::factory, BinaryData::originalFilenames[index], false);
+    }
+
+    void clearCabinet()
+    {
+        getCabinet().clearImpulseResponse();
+        rememberCabinet(CabinetSource::none, {}, false);
+    }
+
+    struct CabinetInfo
+    {
+        CabinetSource source = CabinetSource::none;
+        juce::String name; // Factory file name, or the full path of a custom file
+        bool missing = false;
+    };
+
+    CabinetInfo getCabinetInfo() const
+    {
+        const juce::ScopedLock lock(cabinetLock);
+        return cabinetInfo;
+    }
+
+    std::atomic<int> cabinetVersion{ 0 }; // Goes up on every change, so the UI knows when to refresh
+
+    static int findFactoryCabinet(const juce::String& fileName)
+    {
+        for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
+            if (fileName == BinaryData::originalFilenames[i]) return i;
+        return -1;
     }
 
     // THE CENTRAL DATABASE
@@ -104,6 +122,7 @@ public:
     std::vector<std::unique_ptr<AudioEffect>> pedalboard;
 
     static constexpr int numSlots = 20;
+    static constexpr int cabPedalIndex = 7, looperPedalIndex = 17;
     static constexpr int eqPedalIndex = 4; // Position of the EQ in the pedalboard, where the visualizer listens
     std::atomic<int> routingMap[numSlots];
 
@@ -233,6 +252,8 @@ public:
         if (!keepStereoInput && buffer.getNumChannels() > 1)
             buffer.copyFrom(1, 0, buffer, 0, 0, buffer.getNumSamples());
 
+        inputPeak.store(buffer.getMagnitude(0, 0, buffer.getNumSamples()));
+
         auto* readPointer = buffer.getReadPointer(0);
         for (int i = 0; i < buffer.getNumSamples(); ++i)
         {
@@ -281,15 +302,21 @@ public:
     void changeProgramName(int index, const juce::String& newName) override {}
     void getStateInformation(juce::MemoryBlock& destData) override
     {
-        copyXmlToBinary(*createStateXml(), destData);
+        auto xml = createStateXml();
+        if (xml->getChildByName("MIDIMAP") == nullptr) xml->createNewChildElement("MIDIMAP"); // Remember "no mappings" too
+        copyXmlToBinary(*xml, destData);
     }
 
     void setStateInformation(const void* data, int sizeInBytes) override
     {
-        if (auto xml = getXmlFromBinary(data, sizeInBytes)) applyStateXml(*xml);
+        if (auto xml = getXmlFromBinary(data, sizeInBytes)) {
+            // The recorded loop is never saved in a session, so never come back mid-recording either
+            setParameterInXml(*xml, "loop_state", 0.0f);
+            applyStateXml(*xml);
+        }
     }
 
-    // Writes the knobs and pedal order to a preset file
+    // Writes the knobs, pedal order, cabinet and MIDI mappings to a preset file
     bool savePreset(const juce::File& presetFile)
     {
         return createStateXml()->writeTo(presetFile);
@@ -301,11 +328,23 @@ public:
         if (!presetFile.existsAsFile()) return false;
 
         auto xml = juce::XmlDocument::parse(presetFile);
-        if (xml == nullptr) return false;
+        if (xml == nullptr || !xml->hasTagName(apvts.state.getType())) return false;
 
-        // Mono/Stereo describes how the guitar is plugged in, so a preset must not change it
-        setParameterInXml(*xml, "input_mode", inputMode->load());
-        return applyStateXml(*xml);
+        // Factory presets only list the knobs they change, while saved ones list every knob
+        const bool isFactoryPreset = xml->getChildByAttribute("id", "master_vol") == nullptr;
+
+        // These belong to the player and not to the tone, so switching presets leaves them alone.
+        // Keeping all of the looper's settings lets a loop play on while the tone changes.
+        for (auto* id : { "input_mode", "master_vol", "loop_state", "loop_level", "byp_17" })
+            setParameterInXml(*xml, id, apvts.getRawParameterValue(id)->load());
+
+        applyStateXml(*xml);
+
+        // Factory presets are built around a cabinet. If none has been picked yet, load the default one.
+        if (isFactoryPreset && getCabinetInfo().source == CabinetSource::none)
+            loadBuiltInIR(juce::jmax(0, findFactoryCabinet("AC30BMS SM57 0 (km.202257).wav")));
+
+        return true;
     }
 
 private:
@@ -319,6 +358,22 @@ private:
 
         auto* routingXml = xml->createNewChildElement("ROUTING");
         for (int i = 0; i < numSlots; ++i) routingXml->setAttribute("slot" + juce::String(i), routingMap[i].load());
+
+        const auto cabinet = getCabinetInfo();
+        auto* cabinetXml = xml->createNewChildElement("CABINET");
+        // Saved by name: the index changes whenever a file is added to Assets
+        if (cabinet.source == CabinetSource::factory) cabinetXml->setAttribute("factory", cabinet.name);
+        if (cabinet.source == CabinetSource::file) cabinetXml->setAttribute("file", cabinet.name);
+
+        juce::XmlElement* midiXml = nullptr;
+        for (size_t cc = 0; cc < ccBindings.size(); ++cc) {
+            if (auto* param = ccBindings[cc].load()) {
+                if (midiXml == nullptr) midiXml = xml->createNewChildElement("MIDIMAP");
+                auto* binding = midiXml->createNewChildElement("CC");
+                binding->setAttribute("number", (int)cc);
+                binding->setAttribute("param", param->paramID);
+            }
+        }
         return xml;
     }
 
@@ -334,12 +389,75 @@ private:
         if (routing != nullptr) applyRouting(*routing);
         xml.deleteAllChildElementsWithTagName("ROUTING");
 
-        // The recorded loop is never saved, so never come back mid-recording either
-        setParameterInXml(xml, "loop_state", 0.0f);
+        // Older files have no cabinet or MIDI section. In that case the current ones stay.
+        if (auto* cabinetXml = xml.getChildByName("CABINET")) applyCabinet(*cabinetXml);
+        if (auto* midiXml = xml.getChildByName("MIDIMAP")) applyMidiMap(*midiXml);
+        xml.deleteAllChildElementsWithTagName("CABINET");
+        xml.deleteAllChildElementsWithTagName("MIDIMAP");
 
         apvts.replaceState(juce::ValueTree::fromXml(xml));
         return true;
     }
+
+    void applyCabinet(const juce::XmlElement& xml)
+    {
+        const auto current = getCabinetInfo();
+
+        if (xml.hasAttribute("factory")) {
+            const auto name = xml.getStringAttribute("factory");
+            if (current.source == CabinetSource::factory && current.name == name) return; // Already loaded
+
+            const int index = findFactoryCabinet(name);
+            if (index >= 0) {
+                loadBuiltInIR(index);
+            }
+            else {
+                getCabinet().clearImpulseResponse();
+                rememberCabinet(CabinetSource::factory, name, true);
+            }
+        }
+        else if (xml.hasAttribute("file")) {
+            const auto path = xml.getStringAttribute("file");
+            if (current.source == CabinetSource::file && current.name == path && !current.missing) return;
+
+            if (juce::File::isAbsolutePath(path)) {
+                loadCabinetIR(juce::File(path));
+            }
+            else { // A path from another operating system
+                getCabinet().clearImpulseResponse();
+                rememberCabinet(CabinetSource::file, path, true);
+            }
+        }
+        else if (current.source != CabinetSource::none) {
+            clearCabinet();
+        }
+    }
+
+    void applyMidiMap(const juce::XmlElement& xml)
+    {
+        std::array<juce::RangedAudioParameter*, 128> loaded{};
+        for (auto* binding : xml.getChildWithTagNameIterator("CC")) {
+            const int cc = binding->getIntAttribute("number", -1);
+            if (cc >= 0 && cc < 128) loaded[(size_t)cc] = apvts.getParameter(binding->getStringAttribute("param"));
+        }
+        for (size_t cc = 0; cc < loaded.size(); ++cc) ccBindings[cc].store(loaded[cc]);
+    }
+
+    CabinetPedal& getCabinet() { return static_cast<CabinetPedal&>(*pedalboard[(size_t)cabPedalIndex]); }
+
+    void rememberCabinet(CabinetSource source, const juce::String& name, bool missing)
+    {
+        {
+            const juce::ScopedLock lock(cabinetLock);
+            cabinetInfo.source = source;
+            cabinetInfo.name = name;
+            cabinetInfo.missing = missing;
+        }
+        ++cabinetVersion;
+    }
+
+    juce::CriticalSection cabinetLock; // Never taken by the audio thread
+    CabinetInfo cabinetInfo;
 
     // Loads the pedal order, making sure every pedal ends up in exactly one slot
     void applyRouting(const juce::XmlElement& routing)

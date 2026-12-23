@@ -154,6 +154,15 @@ public:
             juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::yes, 0);
     }
 
+    // Back to no cabinet: a single full-level sample passes the audio through unchanged
+    void clearImpulseResponse()
+    {
+        juce::AudioBuffer<float> passthrough(1, 1);
+        passthrough.setSample(0, 0, 1.0f);
+        convolution.loadImpulseResponse(std::move(passthrough), 48000.0, juce::dsp::Convolution::Stereo::no,
+            juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+    }
+
     juce::String getName() const override { return "Cab"; }
 
 private:
