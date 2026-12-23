@@ -17,7 +17,8 @@ Unlike physical pedalboards, you are not restricted by cables. My Amp Sim featur
 
 * **To view a pedal:** Click any of the 20 buttons in the top rack to bring its controls to the main screen.
 * **To rearrange your signal chain:** Click and hold a pedal in the top rack, and drag it along the rack. The other pedals slide aside and a blue outline shows where it will land when you release. Drop it away from the rack to put it back.
-* **To bypass a pedal:** Click the `[ PEDAL OFF ]` checkbox on the left side of the screen, or double-click the pedal's button in the rack. A glowing LED will turn red when a pedal is bypassed.
+* **To bypass a pedal:** Click the `[ PEDAL OFF ]` checkbox on the left side of the screen, or right-click (or double-click) the pedal's button in the rack. Its LED glows green when the pedal is on, and turns dark red when it is off.
+* **To undo a change:** Click the curved arrows next to `[ STEREO IN ]`, or press `Ctrl+Z` to undo and `Ctrl+Shift+Z` (or `Ctrl+Y`) to redo. This covers knobs, switches, pedal order, cabinets, presets and `[ RESET ALL SETTINGS ]`. Changes from a MIDI controller or DAW automation, and the looper's buttons, are not part of the history. Some DAWs keep `Ctrl+Z` for themselves, so use the arrows there.
 
 ---
 
@@ -51,7 +52,7 @@ My Amp Sim comes pre-loaded with over 75 historically accurate rigs, emulating i
 * **What stays put:** Switching presets leaves the master volume, the input mode and the looper alone, so a recorded loop keeps playing while you change tones. If you have not picked a cabinet yet, factory presets load a default one.
 * **Updates:** When a new version of the plugin brings new presets, they are added the first time it opens. Presets you changed or deleted stay that way.
 * **Save a Preset:** Dial in your perfect tone and click the orange `[ SAVE PRESET ]` button. Your routing map, knob positions, cabinet and MIDI mappings will be safely written to an XML file on your hard drive.
-* **Reset:** Panic button. Click the dark red `[ RESET ALL SETTINGS ]` button to instantly wipe the board clean and return every parameter to default.
+* **Reset:** Panic button. Click the dark red `[ RESET ALL SETTINGS ]` button to instantly return every parameter to default. Pressed it by accident? Undo brings everything back.
 
 ---
 

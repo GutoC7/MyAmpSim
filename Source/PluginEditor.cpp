@@ -41,13 +41,8 @@ MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor
         };
 
     // 1. SETUP TOP RACK BUTTONS
-    juce::StringArray pedalNames = {
-        "Gate", "Comp", "Boost", "Dist", "EQ", "Pitch", "Oct", "Cab",
-        "Wah", "Phas", "Flng", "Trem", "Cho", "Dly", "Rvb", "Acoust", "Synth", "Loop", "Crush", "Ring"
-    };
-
     for (int i = 0; i < 20; ++i) {
-        auto* btn = new DraggableRackButton(pedalNames[i], i);
+        auto* btn = new DraggableRackButton(MyAmpSimAudioProcessor::getPedalNames()[i], i);
         btn->currentSlotIndex = i; // Initially the slot matches ID
 
         // Show its parameters when clicked
@@ -60,6 +55,7 @@ MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor
         // Make room for the pedal while it is dragged, and move it when it is dropped
         btn->onDragMove = [this, btn](juce::Point<int> mouse) { dragPedal(*btn, mouse); };
         btn->onDragEnd = [this] { dropPedal(); };
+        btn->onToggle = [this, i] { togglePedal(i); };
 
         addAndMakeVisible(btn);
         rackButtons.add(btn);
@@ -88,12 +84,29 @@ MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor
     killAllButton.setButtonText("RESET ALL SETTINGS");
     killAllButton.setColour(juce::TextButton::buttonColourId, juce::Colours::darkred);
     killAllButton.onClick = [this] {
-        for (auto* param : audioProcessor.getParameters()) {
-            if (auto* rangedParam = dynamic_cast<juce::RangedAudioParameter*>(param))
-                rangedParam->setValueNotifyingHost(rangedParam->getDefaultValue());
-        }
+        audioProcessor.undoHistory.perform("Reset All Settings", [this] {
+            for (auto* param : audioProcessor.getParameters()) {
+                if (auto* rangedParam = dynamic_cast<juce::RangedAudioParameter*>(param))
+                    rangedParam->setValueNotifyingHost(rangedParam->getDefaultValue());
+            }
+            });
         };
     addAndMakeVisible(killAllButton);
+
+    // Curved arrows: redo is undo in a mirror
+    juce::Path arrow;
+    arrow.addCentredArc(12.0f, 13.0f, 7.0f, 7.0f, 0.0f, -1.2f, 2.2f, true);
+    juce::PathStrokeType(2.2f).createStrokedPath(arrow, arrow);
+    arrow.addTriangle(2.0f, 12.5f, 4.0f, 4.5f, 9.5f, 10.5f);
+    btnUndo.setShape(arrow, false, true, false);
+    arrow.applyTransform(juce::AffineTransform::scale(-1.0f, 1.0f));
+    btnRedo.setShape(arrow, false, true, false);
+    btnUndo.onClick = [this] { undo(); };
+    btnRedo.onClick = [this] { redo(); };
+    addAndMakeVisible(btnUndo);
+    addAndMakeVisible(btnRedo);
+    refreshUndoButtons();
+    setWantsKeyboardFocus(true);
 
     // --- PRESET DRAWER SETUP ---
     addAndMakeVisible(btnTogglePresets);
@@ -190,7 +203,11 @@ MyAmpSimEditor::~MyAmpSimEditor()
 
 void MyAmpSimEditor::loadPreset(const juce::File& file)
 {
-    if (!audioProcessor.loadPresetSilently(file)) {
+    bool loaded = false;
+    audioProcessor.undoHistory.perform("Preset " + file.getFileNameWithoutExtension(),
+        [&] { loaded = audioProcessor.loadPresetSilently(file); });
+
+    if (!loaded) {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Load Preset",
             file.getFileName() + " is not a My Amp Sim preset.");
         return;
@@ -199,6 +216,56 @@ void MyAmpSimEditor::loadPreset(const juce::File& file)
     syncRackButtonsToRoutingMap();
     updateVisibilities();
     repaint();
+}
+
+bool MyAmpSimEditor::keyPressed(const juce::KeyPress& key)
+{
+    using juce::ModifierKeys;
+    if (key == juce::KeyPress('z', ModifierKeys::commandModifier, 0)) undo();
+    else if (key == juce::KeyPress('y', ModifierKeys::commandModifier, 0)
+        || key == juce::KeyPress('z', ModifierKeys::commandModifier | ModifierKeys::shiftModifier, 0)) redo();
+    else return false;
+    return true;
+}
+
+void MyAmpSimEditor::undo()
+{
+    if (draggedButton != nullptr) return;
+    audioProcessor.undoHistory.undo();
+    syncRackButtonsToRoutingMap();
+    refreshUndoButtons();
+}
+
+void MyAmpSimEditor::redo()
+{
+    if (draggedButton != nullptr) return;
+    audioProcessor.undoHistory.redo();
+    syncRackButtonsToRoutingMap();
+    refreshUndoButtons();
+}
+
+void MyAmpSimEditor::refreshUndoButtons()
+{
+    const auto refresh = [](juce::Button& button, const juce::String& action, const juce::String& name, const juce::String& shortcut) {
+        button.setEnabled(name.isNotEmpty());
+        button.setAlpha(name.isNotEmpty() ? 1.0f : 0.3f);
+        button.setTooltip(name.isNotEmpty() ? action + ": " + name + " (" + shortcut + ")" : "Nothing to " + action.toLowerCase());
+        };
+#if JUCE_MAC
+    const juce::String modifier = "Cmd";
+#else
+    const juce::String modifier = "Ctrl";
+#endif
+    refresh(btnUndo, "Undo", audioProcessor.undoHistory.getUndoName(), modifier + "+Z");
+    refresh(btnRedo, "Redo", audioProcessor.undoHistory.getRedoName(), modifier + "+Shift+Z");
+}
+
+void MyAmpSimEditor::togglePedal(int pedalID)
+{
+    auto* param = audioProcessor.apvts.getParameter("byp_" + juce::String(pedalID));
+    param->beginChangeGesture(); // Makes it a step in the undo history
+    param->setValueNotifyingHost(param->getValue() > 0.5f ? 0.0f : 1.0f);
+    param->endChangeGesture();
 }
 
 bool MyAmpSimEditor::syncRackButtonsToRoutingMap()
@@ -226,8 +293,10 @@ bool MyAmpSimEditor::syncRackButtonsToRoutingMap()
 void MyAmpSimEditor::movePedal(int pedalID, int toSlot)
 {
     const auto order = orderWithPedalAt(pedalID, toSlot);
-    for (int slot = 0; slot < MyAmpSimAudioProcessor::numSlots; ++slot)
-        audioProcessor.routingMap[slot].store(order[(size_t)slot]);
+    audioProcessor.undoHistory.perform("Move " + MyAmpSimAudioProcessor::getPedalNames()[pedalID], [&] {
+        for (int slot = 0; slot < MyAmpSimAudioProcessor::numSlots; ++slot)
+            audioProcessor.routingMap[slot].store(order[(size_t)slot]);
+        });
 
     syncRackButtonsToRoutingMap();
 }
@@ -292,6 +361,7 @@ void MyAmpSimEditor::timerCallback()
         tunerDisplay.update(audioProcessor.currentPitchHz.load(), audioProcessor.inputPeak.load());
 
     cabinetBlock->refreshIfChanged();
+    refreshUndoButtons();
 
     float peak = audioProcessor.outputPeak.load();
     // Smooth logarithmic decay for the volume meter
@@ -431,10 +501,14 @@ void MyAmpSimEditor::resized()
     layoutRack(false);
 
     // 2. Global Controls (Anchored to the left)
-    bypassToggle.setBounds(20, 100, 100, 30);
-    tunerToggle.setBounds(130, 100, 100, 30);
-		btnMidiLearn.setBounds(240, 100, 100, 30);
-    stereoToggle.setBounds(350, 100, 100, 30);
+    bypassToggle.setBounds(10, 100, 100, 30);
+    tunerToggle.setBounds(114, 100, 100, 30);
+    btnMidiLearn.setBounds(218, 100, 100, 30);
+    stereoToggle.setBounds(322, 100, 100, 30);
+
+    // In the gap before the menu controls
+    btnUndo.setBounds(getWidth() - 562, 104, 22, 22);
+    btnRedo.setBounds(getWidth() - 533, 104, 22, 22);
 
     // Menu Controls (Anchored to the Right Edge!)
     btnTogglePresets.setBounds(getWidth() - 500, 100, 100, 30);

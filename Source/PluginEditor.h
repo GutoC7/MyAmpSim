@@ -18,6 +18,14 @@ public:
 
     void loadPreset(const juce::File& file);
 
+    // Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z (Cmd on a Mac)
+    bool keyPressed(const juce::KeyPress& key) override;
+    void undo();
+    void redo();
+
+    // Switches a pedal on or off
+    void togglePedal(int pedalID);
+
     // Moves every rack button to the slot where the audio engine has its pedal. Returns true if any moved.
     bool syncRackButtonsToRoutingMap();
 
@@ -60,6 +68,9 @@ private:
 
     void layoutRack(bool animate);
 
+    // Greys out the arrows when there is nothing to undo or redo, and says what they are about
+    void refreshUndoButtons();
+
     MyAmpSimAudioProcessor& audioProcessor;
     int currentSelectedPedalID = 0; // Tracks which pedal's knobs are visible
     float meterLevel = 0.0f; // Smooths out the meter animation
@@ -82,6 +93,8 @@ private:
     TunerDisplay tunerDisplay;
 
     juce::TextButton killAllButton;
+    juce::ShapeButton btnUndo{ "Undo", juce::Colours::white, juce::Colours::cyan, juce::Colours::cyan };
+    juce::ShapeButton btnRedo{ "Redo", juce::Colours::white, juce::Colours::cyan, juce::Colours::cyan };
     juce::ToggleButton bypassToggle, tunerToggle, btnMidiLearn, stereoToggle;
     MidiKnob masterVol;
     juce::TooltipWindow tooltips{ this }; // Without this, no tooltip ever shows
