@@ -166,6 +166,17 @@ void MyAmpSimAudioProcessor::handleMidi(const juce::MidiMessage& msg)
     }
 }
 
+// One corrupted sample from an interface or another plugin would stay in the filters and echoes, and silence everything
+// until the audio restarts. Real audio peaks around 1, so anything beyond 1000 is not audio either.
+static void removeInvalidSamples(juce::AudioBuffer<float>& buffer)
+{
+    for (int channel = 0; channel < buffer.getNumChannels(); ++channel) {
+        auto* data = buffer.getWritePointer(channel);
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            if (!(std::abs(data[i]) < 1000.0f)) data[i] = 0.0f; // Written this way round to catch NaN too
+    }
+}
+
 void MyAmpSimAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
@@ -174,6 +185,8 @@ void MyAmpSimAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     // Longer messages (SysEx) mean nothing here, and reading one would allocate memory
     for (const auto metadata : midiMessages)
         if (metadata.numBytes <= 3) handleMidi(metadata.getMessage());
+
+    removeInvalidSamples(buffer);
 
     // Mono: the guitar on input 1 feeds both sides. Stereo keeps the right input as it is.
     const bool keepStereoInput = getTotalNumInputChannels() > 1 && inputMode->load() > 0.5f;

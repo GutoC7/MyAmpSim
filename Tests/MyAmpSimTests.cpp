@@ -2,7 +2,9 @@
 // They run the real processor with synthetic signals, so no DAW or audio device is needed.
 #include <atomic>
 #include <cstdlib>
+#include <limits>
 #include <new>
+#include <thread>
 
 // --- ALLOCATION COUNTER ---
 // Counts heap allocations made by this thread while counting is on.
@@ -42,6 +44,8 @@ public:
     void runTest() override
     {
         testAllocations();
+        testInvalidInput();
+        testCabinetWhilePlaying();
         testInputModes();
         testBitcrusher();
         testAcousticSim();
@@ -114,6 +118,81 @@ private:
         float d = 0.0f;
         for (int i = 0; i < b.getNumSamples(); ++i) d = juce::jmax(d, std::abs(b.getSample(0, i) - b.getSample(1, i)));
         return d;
+    }
+
+    void testInvalidInput()
+    {
+        beginTest("Corrupted input samples never silence the pedals or the tuner");
+        for (int pedal = -1; pedal < 20; ++pedal) {
+            Processor clean, corrupted;
+            float levels[2];
+            for (auto* p : { &clean, &corrupted }) {
+                prepare(*p);
+                if (pedal >= 0) turnOn(*p, pedal);
+                juce::AudioBuffer<float> b(2, 128);
+                Sine sine{ 48000.0, 196.0 };
+                float peak = 0.0f;
+                for (int block = 0; block < 600; ++block) {
+                    sine.fill(b);
+                    if (p == &corrupted && block == 50)
+                        for (int channel = 0; channel < 2; ++channel) {
+                            b.setSample(channel, 10, std::numeric_limits<float>::quiet_NaN());
+                            b.setSample(channel, 20, std::numeric_limits<float>::infinity());
+                            b.setSample(channel, 30, -1.0e30f);
+                            b.setSample(channel, 40, 999.0f);
+                        }
+                    p->processBlock(b, noMidi);
+                    if (block >= 500) for (int i = 0; i < 128; ++i) {
+                        const float value = std::abs(b.getSample(0, i));
+                        peak = value <= peak ? peak : value; // Keeps a NaN
+                    }
+                }
+                levels[p == &corrupted] = peak;
+                expectWithinAbsoluteError(p->currentPitchHz.load(), 196.0f, 1.0f, "tuner, pedal " + juce::String(pedal));
+            }
+            expect(std::isfinite(levels[1]) && levels[1] > 0.5f * levels[0], "pedal " + juce::String(pedal) + ": " + juce::String(levels[1]));
+        }
+    }
+
+    void testCabinetWhilePlaying()
+    {
+        beginTest("Cabinets change while playing, without allocating on the audio thread");
+        Processor p;
+        prepare(p);
+        turnOn(p, MyAmpSimAudioProcessor::cabPedalIndex);
+        std::atomic<bool> stop{ false }, valid{ true };
+        std::atomic<int> allocations{ 0 };
+        std::thread audio([&] {
+            juce::AudioBuffer<float> b(2, 128);
+            Sine sine{ 48000.0, 196.0 };
+            while (!stop) {
+                sine.fill(b);
+                numAllocations = 0;
+                countAllocations = true;
+                p.processBlock(b, noMidi);
+                countAllocations = false;
+                allocations += numAllocations;
+                if (!(b.getMagnitude(0, 128) < 100.0f)) valid = false;
+                juce::Thread::sleep(1);
+            }
+        });
+        for (int i = 0; i < 60; ++i) {
+            if (i % 3 == 2) p.clearCabinet(); else p.loadBuiltInIR(i % 3);
+            juce::Thread::sleep(i % 7);
+        }
+        p.clearCabinet();
+        juce::Thread::sleep(500);
+        stop = true;
+        audio.join();
+        expect(valid);
+        expectEquals(allocations.load(), 0);
+
+        // The last choice wins: no cabinet, so the audio passes unchanged
+        juce::AudioBuffer<float> b(2, 128);
+        Sine sine{ 48000.0, 196.0 };
+        float peak = 0.0f;
+        for (int i = 0; i < 100; ++i) { sine.fill(b); const float in = b.getMagnitude(0, 128); p.processBlock(b, noMidi); if (i > 50) peak = juce::jmax(peak, std::abs(b.getMagnitude(0, 128) - in)); }
+        expectLessThan(peak, 0.001f);
     }
 
     void testAllocations()
