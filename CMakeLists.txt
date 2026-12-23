@@ -1,6 +1,6 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.22)
 
-project(MyAmpSim VERSION 0.0.1)
+project(MyAmpSim VERSION 1.0.0)
 
 add_subdirectory(JUCE)
 
@@ -24,7 +24,7 @@ juce_add_plugin(MyAmpSim
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
-    IS_MIDI_EFFECT TRUE
+    IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD TRUE
     PLUGIN_MANUFACTURER_CODE "GTC7"
@@ -38,14 +38,25 @@ juce_add_plugin(MyAmpSim
 target_sources(MyAmpSim PRIVATE
     Source/PluginProcessor.cpp)
 
+# There is no VST2 version to stay compatible with. Without this, JUCE refuses to compile the VST3
+target_compile_definitions(MyAmpSim PUBLIC JUCE_VST3_CAN_REPLACE_VST2=0)
+
 # link the required JUCE modules
 target_link_libraries(MyAmpSim PRIVATE
     juce::juce_audio_utils
     juce::juce_gui_basics
     juce::juce_dsp 
-    #juce::juce::juce_recommended_config_flags
-    #juce::juce::juce_recommended_lto_flags
-    #juce::juce::juce_recommended_warning_flags
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_lto_flags
+    juce::juce_recommended_warning_flags
     MyAmpSimBinaryData) 
 
 juce_generate_juce_header(MyAmpSim)
+
+# --- HEADLESS TESTS (off by default) ---
+# Configure with -DMYAMPSIM_BUILD_TESTS=ON, build MyAmpSimTests, then run ctest
+option(MYAMPSIM_BUILD_TESTS "Build the headless audio engine tests" OFF)
+if(MYAMPSIM_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(Tests)
+endif()
