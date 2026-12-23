@@ -7,7 +7,7 @@
 class MyAmpSimEditor : public juce::AudioProcessorEditor, public juce::Timer
 {
 public:
-    MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor(&p), audioProcessor(p)
+    MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor(&p), audioProcessor(p), masterVol(p, "master_vol")
     {
         setSize(1000, 380);
 
@@ -79,9 +79,9 @@ public:
         addChildComponent(tunerDisplay);
 
         btnMidiLearn.setButtonText("MIDI LEARN");
-        btnMidiLearn.onClick = [this] {
-            audioProcessor.isMidiLearnActive.store(btnMidiLearn.getToggleState());
-            };
+        btnMidiLearn.setTooltip("Turn on, click a knob, then move a knob or pedal on your MIDI controller.");
+        btnMidiLearn.setColour(juce::ToggleButton::textColourId, juce::Colours::white);
+        btnMidiLearn.onClick = [this] { audioProcessor.setMidiLearnActive(btnMidiLearn.getToggleState()); };
         addAndMakeVisible(btnMidiLearn);
 
         stereoToggle.setButtonText("STEREO IN");
@@ -152,8 +152,6 @@ public:
             };
 
         // Setup Master Vol
-        masterVol.setSliderStyle(juce::Slider::Rotary);
-        masterVol.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 50, 20);
         addAndMakeVisible(masterVol);
         volAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "master_vol", masterVol);
 
@@ -176,7 +174,7 @@ public:
         pedalBlocks.add(new PedalUIBlock(p, { "rvb_room", "rvb_damp", "rvb_mix" }));
         pedalBlocks.add(new PedalUIBlock(p, { "ac_body", "ac_air", "ac_reso" }));
         pedalBlocks.add(new PedalUIBlock(p, { "syn_mix" }, "syn_type", { "Sine", "Square", "Saw" }));
-        pedalBlocks.add(new LooperUIBlock(p.apvts)); 
+        pedalBlocks.add(new LooperUIBlock(p)); 
         pedalBlocks.add(new PedalUIBlock(p, { "bc_bits", "bc_down" }));
         pedalBlocks.add(new PedalUIBlock(p, { "rm_freq", "rm_mix" }));
 
@@ -190,6 +188,7 @@ public:
 
     ~MyAmpSimEditor() override
     {
+        audioProcessor.setMidiLearnActive(false);
         setLookAndFeel(nullptr);
     }
 
@@ -444,13 +443,6 @@ public:
 		btnMidiLearn.setBounds(240, 100, 100, 30);
         stereoToggle.setBounds(350, 100, 100, 30);
 
-        btnMidiLearn.setButtonText("MIDI LEARN");
-        btnMidiLearn.setColour(juce::ToggleButton::textColourId, juce::Colours::white);
-        btnMidiLearn.onClick = [this] {
-            audioProcessor.isMidiLearnActive.store(btnMidiLearn.getToggleState());
-            };
-        addAndMakeVisible(btnMidiLearn);
-
         // Menu Controls (Anchored to the Right Edge!)
         btnTogglePresets.setBounds(getWidth() - 500, 100, 100, 30);
         btnSave.setBounds(getWidth() - 390, 100, 100, 30);
@@ -549,7 +541,8 @@ private:
 
     juce::TextButton killAllButton;
     juce::ToggleButton bypassToggle, tunerToggle, btnMidiLearn, stereoToggle;
-    juce::Slider masterVol;
+    MidiKnob masterVol;
+    juce::TooltipWindow tooltips{ this }; // Without this, no tooltip ever shows
     juce::TextButton btnTogglePresets{ "PRESETS" };
     std::unique_ptr<PresetDrawer> presetDrawer;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> volAttachment;

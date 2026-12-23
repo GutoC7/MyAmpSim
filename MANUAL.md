@@ -25,10 +25,14 @@ Unlike physical pedalboards, you are not restricted by cables. My Amp Sim featur
 My Amp Sim is designed for live performance. You can map any physical MIDI controller (expression pedals, mod-wheels, or keyboard knobs) to any knob on the screen.
 
 **How to map a controller:**
-1. Wiggle the physical knob or rock the expression pedal on your MIDI hardware.
-2. Click the `[ MIDI LEARN ]` toggle on the UI.
-3. Click and drag the knob on the screen you want to control (e.g., the Wah pedal sweep). 
-4. Uncheck `[ MIDI LEARN ]`. Your mappings are saved with your DAW session and in any preset you save. Loading a preset that has no mappings keeps your current ones.
+1. Click the `[ MIDI LEARN ]` toggle on the UI.
+2. Click the knob on the screen you want to control. It shows `Move MIDI` while it waits.
+3. Wiggle the physical knob or rock the expression pedal on your MIDI hardware. The knob now shows its controller number, such as `CC 11`.
+4. Repeat for other knobs, then uncheck `[ MIDI LEARN ]`.
+
+You can also right-click any knob to learn a controller, remove it, or remove all mappings. Each knob has one controller, so a new one replaces the old.
+
+Your mappings are saved with your DAW session and in any preset you save. Loading a preset that has no mappings keeps your current ones.
 
 ---
 

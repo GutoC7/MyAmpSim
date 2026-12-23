@@ -49,6 +49,7 @@ public:
         testTunerSteadiness();
         testTunerDisplay();
         testMidiCC();
+        testMidiLearn();
         testRackSync();
         testDragging();
         testState();
@@ -364,6 +365,84 @@ private:
         midi.addEvent(juce::MidiMessage::controllerEvent(1, 12, 0), 1); // Not mapped
         p.processBlock(b, midi);
         expectEquals(get(p, "drive"), 100.0f);
+    }
+
+    static void sendCC(Processor& p, int cc, int value)
+    {
+        juce::AudioBuffer<float> b(2, 128);
+        b.clear();
+        juce::MidiBuffer midi;
+        midi.addEvent(juce::MidiMessage::controllerEvent(1, cc, value), 0);
+        p.processBlock(b, midi);
+    }
+
+    static void collectKnobs(juce::Component& parent, juce::Array<MidiKnob*>& knobs)
+    {
+        for (auto* child : parent.getChildren()) {
+            if (auto* knob = dynamic_cast<MidiKnob*>(child)) knobs.add(knob);
+            collectKnobs(*child, knobs);
+        }
+    }
+
+    void testMidiLearn()
+    {
+        beginTest("MIDI Learn works knob first or controller first");
+        Processor p;
+        prepare(p);
+        auto* drive = p.apvts.getParameter("drive");
+        auto* master = p.apvts.getParameter("master_vol");
+        auto* eqLow = p.apvts.getParameter("eq_low");
+
+        sendCC(p, 5, 10); // Before learn mode: must not count
+        p.setMidiLearnActive(true);
+        p.learnParameter("master_vol");
+        expectEquals(p.findCC(master), -1);
+        sendCC(p, 11, 127);
+        expectEquals(p.findCC(master), 11);
+        expectEquals(get(p, "master_vol"), 3.0f);
+
+        sendCC(p, 11, 100); // The same pedal still settling must not be given to the next knob
+        p.learnParameter("eq_low");
+        expectEquals(p.findCC(eqLow), -1);
+        sendCC(p, 12, 0);
+        expectEquals(p.findCC(eqLow), 12);
+
+        sendCC(p, 13, 64);
+        p.learnParameter("drive");
+        expectEquals(p.findCC(drive), 13);
+
+        beginTest("Each knob has one controller, and mappings can be removed");
+        p.learnParameter("drive");
+        sendCC(p, 14, 64);
+        expectEquals(p.findCC(drive), 14);
+        expect(p.ccBindings[13].load() == nullptr);
+
+        p.setMidiLearnActive(false);
+        sendCC(p, 20, 64);
+        expectEquals(p.lastMovedCC.load(), -1);
+        p.unbindParameter("drive");
+        expectEquals(p.findCC(drive), -1);
+        expectEquals(p.findCC(master), 11);
+        p.unbindAll();
+        expectEquals(p.findCC(master), -1);
+
+        beginTest("Every knob supports MIDI Learn and shows its controller");
+        std::unique_ptr<juce::AudioProcessorEditor> editor(p.createEditor());
+        juce::Array<MidiKnob*> knobs;
+        collectKnobs(*editor, knobs);
+        int sliders = 0;
+        for (auto* param : p.getParameters())
+            if (dynamic_cast<juce::AudioParameterFloat*>(param) != nullptr) ++sliders;
+        expectEquals(knobs.size(), sliders);
+
+        p.bindCC(7, "eq_mid");
+        int shown = 0;
+        for (auto* knob : knobs) { knob->refresh(); if (knob->getShownCC() == 7) ++shown; }
+        expectEquals(shown, 1);
+
+        p.setMidiLearnActive(true);
+        editor.reset();
+        expect(!p.isMidiLearnActive.load(), "closing the window ends learn mode");
     }
 
     static int countMisplacedButtons(Processor& p, juce::Component& editor)

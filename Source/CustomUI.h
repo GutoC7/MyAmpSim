@@ -206,6 +206,97 @@ public:
     }
 };
 
+// KNOB WITH MIDI LEARN
+// Shows its MIDI controller in the corner. Right-click to learn or remove one.
+class MidiKnob : public juce::Slider, private juce::Timer
+{
+public:
+    MidiKnob(MyAmpSimAudioProcessor& p, const juce::String& id)
+        : processor(p), paramID(id), param(p.apvts.getParameter(id))
+    {
+        setSliderStyle(juce::Slider::Rotary);
+        setTextBoxStyle(juce::Slider::TextBoxBelow, false, 50, 20);
+        refresh();
+        startTimerHz(10); // Mappings also change from the audio thread and when a session loads
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) {
+            showMidiMenu();
+            return;
+        }
+        if (processor.isMidiLearnActive.load()) {
+            processor.learnParameter(paramID);
+            refresh();
+        }
+        juce::Slider::mouseDown(e);
+    }
+
+    void mouseDrag(const juce::MouseEvent& e) override { if (!e.mods.isPopupMenu()) juce::Slider::mouseDrag(e); }
+    void mouseUp(const juce::MouseEvent& e) override { if (!e.mods.isPopupMenu()) juce::Slider::mouseUp(e); }
+
+    void paintOverChildren(juce::Graphics& g) override
+    {
+        if (shownCC < 0 && !waiting) return;
+
+        const auto badge = getLocalBounds().toFloat().removeFromTop(15.0f).removeFromRight(waiting ? 58.0f : 42.0f).reduced(0.5f);
+        g.setColour(waiting ? juce::Colours::orange : juce::Colour(20, 60, 75));
+        g.fillRoundedRectangle(badge, 4.0f);
+        g.setColour(waiting ? juce::Colours::black : juce::Colours::cyan);
+        g.setFont(11.0f);
+        g.drawText(waiting ? juce::String("Move MIDI") : "CC " + juce::String(shownCC), badge, juce::Justification::centred);
+    }
+
+    int getShownCC() const { return shownCC; }
+
+    void refresh()
+    {
+        const int cc = processor.findCC(param);
+        const bool isWaiting = processor.learnTarget.load() == param;
+        if (cc == shownCC && isWaiting == waiting && getTooltip().isNotEmpty()) return;
+
+        shownCC = cc;
+        waiting = isWaiting;
+        setTooltip(waiting ? juce::String("Move a knob or pedal on your MIDI controller")
+            : cc >= 0 ? "Controlled by MIDI CC " + juce::String(cc) + ". Right-click to change or remove."
+            : juce::String("Right-click to control this with MIDI"));
+        repaint();
+    }
+
+private:
+    MyAmpSimAudioProcessor& processor;
+    juce::String paramID;
+    juce::RangedAudioParameter* param;
+    int shownCC = -1;
+    bool waiting = false;
+
+    void timerCallback() override { refresh(); }
+
+    void showMidiMenu()
+    {
+        const int cc = processor.findCC(param);
+        juce::PopupMenu menu;
+        menu.addSectionHeader(param->getName(100));
+        if (waiting) menu.addItem(1, "Cancel MIDI learn");
+        else menu.addItem(2, "Learn MIDI controller");
+        menu.addItem(3, cc >= 0 ? "Remove CC " + juce::String(cc) : juce::String("Remove MIDI controller"), cc >= 0);
+        menu.addSeparator();
+        menu.addItem(4, "Remove all MIDI mappings");
+
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+            [safeThis = juce::Component::SafePointer<MidiKnob>(this)](int choice) {
+                if (safeThis == nullptr) return;
+                auto& p = safeThis->processor;
+                if (choice == 1) p.learnTarget.store(nullptr);
+                else if (choice == 2) p.learnTarget.store(safeThis->param);
+                else if (choice == 3) p.unbindParameter(safeThis->paramID);
+                else if (choice == 4) p.unbindAll();
+                safeThis->refresh();
+            });
+    }
+};
+
 // DYNAMIC UI FACTORY COMPONENT
 class PedalUIBlock : public juce::Component
 {
@@ -218,18 +309,7 @@ public:
     {
         // 1. Generate Sliders dynamically
         for (auto& id : sliderIDs) {
-            auto* slider = new juce::Slider();
-            slider->setSliderStyle(juce::Slider::Rotary);
-            slider->setTextBoxStyle(juce::Slider::TextBoxBelow, false, 50, 20);
-
-            // --- THE MIDI LEARN TRIGGER ---
-            slider->onDragStart = [this, id] {
-                if (processor.isMidiLearnActive.load()) {
-                    int lastCC = processor.lastMovedCC.load();
-                    if (lastCC >= 0) processor.bindCC(lastCC, id); // Bind it!
-                }
-                };
-
+            auto* slider = new MidiKnob(processor, id);
             addAndMakeVisible(slider);
             sliders.add(slider);
 
@@ -431,7 +511,7 @@ private:
 class LooperUIBlock : public juce::Component, public juce::Timer
 {
 public:
-    LooperUIBlock(juce::AudioProcessorValueTreeState& state) : apvts(state)
+    LooperUIBlock(MyAmpSimAudioProcessor& p) : apvts(p.apvts), levelKnob(p, "loop_level")
     {
         // 1. Setup Custom Transport Buttons
         setupButton(btnStop, "STOP", juce::Colours::darkgrey);
@@ -440,8 +520,6 @@ public:
         setupButton(btnDub, "DUB", juce::Colours::orange);
 
         // 2. Setup Loop Volume Knob
-        levelKnob.setSliderStyle(juce::Slider::Rotary);
-        levelKnob.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 50, 20);
         addAndMakeVisible(levelKnob);
         levelAttach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(apvts, "loop_level", levelKnob);
 
@@ -539,7 +617,7 @@ public:
 private:
     juce::AudioProcessorValueTreeState& apvts;
     juce::TextButton btnStop, btnRec, btnPlay, btnDub;
-    juce::Slider levelKnob;
+    MidiKnob levelKnob;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> levelAttach;
 };
 
@@ -620,9 +698,7 @@ public:
     {
         juce::StringArray ids = { "eq_low", "eq_mid", "eq_high" };
         for (auto& id : ids) {
-            auto* slider = new juce::Slider();
-            slider->setSliderStyle(juce::Slider::Rotary);
-            slider->setTextBoxStyle(juce::Slider::TextBoxBelow, false, 50, 20);
+            auto* slider = new MidiKnob(processor, id);
             addAndMakeVisible(slider);
             sliders.add(slider);
             sliderAttachments.add(new juce::AudioProcessorValueTreeState::SliderAttachment(processor.apvts, id, *slider));
@@ -756,7 +832,9 @@ public:
         int yOffset = getHeight() - 65;
 
         for (int i = 0; i < 3; ++i) {
-            sliders[i]->setBounds(i * itemWidth + (itemWidth - knobSize) / 2, yOffset, knobSize, knobSize);
+            // Wider than the knob itself, so the MIDI badge sits beside it
+            const int width = juce::jmin(itemWidth - 20, knobSize + 110);
+            sliders[i]->setBounds(i * itemWidth + (itemWidth - width) / 2, yOffset, width, knobSize);
         }
     }
 
