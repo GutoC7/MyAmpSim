@@ -79,7 +79,28 @@ If you prefer a specific aesthetic, you can replace the dark studio gradient bac
 
 ---
 
-## 📜 8. Credits & Open Source Acknowledgements
+## 🍎 8. Installing on a Mac
+You need a Mac with an Apple chip (M1 or newer). The app is not registered with Apple, so macOS blocks it until you allow it.
+
+**The app:**
+1. Unzip `MyAmpSim-macOS.zip` and drag `My Amp Sim` into the Applications folder.
+2. Open it. macOS says it can't check the app, so click **Done** (not **Move to Trash**).
+3. Go to **System Settings > Privacy & Security**, scroll down to **Security** and click **Open Anyway**. The button stays there for about an hour after step 2.
+4. Confirm with your Mac password. From then on it opens normally.
+5. When macOS asks for the microphone, click **Allow**. That covers every audio input, including your interface. If you hear nothing afterwards, quit the app and open it again.
+6. Click **Options > Audio/MIDI Settings**, pick your interface as input and output, and untick **Mute audio input**.
+
+If you clicked **Don't Allow** by mistake, turn it on in **System Settings > Privacy & Security > Microphone**. After installing a new version, macOS may ask for all of this again.
+
+**The VST3, for a DAW:** copy `My Amp Sim.vst3` into `/Library/Audio/Plug-Ins/VST3` (in Finder, use **Go > Go to Folder**). Then open Terminal, run the line below, and scan for plugins again in the DAW. The DAW itself also needs microphone permission.
+
+`sudo xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/VST3/My Amp Sim.vst3"`
+
+Shortcuts use `Cmd` instead of `Ctrl`. A cabinet file you loaded on Windows has to be picked again on the Mac.
+
+---
+
+## 📜 9. Credits & Open Source Acknowledgements
 My Amp Sim is a passion project built on the shoulders of the audio engineering community. 
 
 **Impulse Response Audio Assets**

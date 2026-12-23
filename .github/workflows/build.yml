@@ -1,0 +1,117 @@
+# Builds and tests the Windows and Mac versions on GitHub's own computers, which is free for public repositories.
+# The downloads are at the bottom of each run in the Actions tab, under "Artifacts".
+# Pushing a tag such as v1.0.0 also prepares a release with both downloads. It stays a draft until someone publishes it.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch: # Adds a "Run workflow" button
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022 # Has Visual Studio 2022. The 2026 compiler (19.52) on windows-2025 crashes on the tests.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      # The runtime library setting puts Microsoft's C++ code inside the plugin, so nobody has to install it separately
+      - name: Build
+        run: |
+          cmake -B build -DMYAMPSIM_BUILD_TESTS=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --target MyAmpSim_Standalone MyAmpSim_VST3
+
+      - name: Zip
+        run: |
+          mkdir MyAmpSim-Windows
+          Copy-Item "build/MyAmpSim_artefacts/Release/Standalone/My Amp Sim.exe" MyAmpSim-Windows
+          Copy-Item -Recurse "build/MyAmpSim_artefacts/Release/VST3/My Amp Sim.vst3" MyAmpSim-Windows
+          Copy-Item LICENSE, MANUAL.md, "AC30BMS IR Pack Guide (km.202257).pdf" MyAmpSim-Windows
+          Compress-Archive MyAmpSim-Windows MyAmpSim-Windows.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: MyAmpSim-Windows.zip
+          archive: false # Already a zip
+          if-no-files-found: error
+
+      # Built after the upload, so a problem in the tests doesn't cost you the download
+      - name: Build the tests
+        run: cmake --build build --config Release --target MyAmpSimTests
+
+      - name: Run the tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+  macos:
+    runs-on: macos-26 # Apple chip, so the result is for Macs with an M1 or newer
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMYAMPSIM_BUILD_TESTS=ON
+          cmake --build build
+
+      # A download without a valid signature is reported as "damaged" and can't be opened at all.
+      # This free "ad-hoc" signature gets the "Open Anyway" button instead.
+      - name: Sign and zip
+        run: |
+          mkdir MyAmpSim-macOS
+          cp -R "build/MyAmpSim_artefacts/Release/Standalone/My Amp Sim.app" MyAmpSim-macOS/
+          cp -R "build/MyAmpSim_artefacts/Release/VST3/My Amp Sim.vst3" MyAmpSim-macOS/
+          for bundle in MyAmpSim-macOS/*; do
+            codesign --force --sign - "$bundle"
+            codesign --verify --strict --verbose "$bundle"
+          done
+          cp LICENSE MANUAL.md "AC30BMS IR Pack Guide (km.202257).pdf" MyAmpSim-macOS/
+          ditto -c -k --keepParent MyAmpSim-macOS MyAmpSim-macOS.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: MyAmpSim-macOS.zip
+          archive: false # Already a zip
+          if-no-files-found: error
+
+      - name: Check that the app opens and stays open
+        run: |
+          "MyAmpSim-macOS/My Amp Sim.app/Contents/MacOS/My Amp Sim" &
+          app=$!
+          sleep 15
+          kill "$app" # Fails if the app has already crashed
+
+      - name: Run the tests
+        run: ctest --test-dir build --output-on-failure
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # To create the draft release
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+          skip-decompress: true # Keep the zips as zips
+
+      - name: Prepare a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > notes.md <<'EOF'
+          **Windows:** download `MyAmpSim-Windows.zip`, unzip it and open `My Amp Sim.exe`. If Windows says it protected your PC, click **More info**, then **Run anyway**.
+
+          **Mac with an Apple chip (M1 or newer):** download `MyAmpSim-macOS.zip`. macOS blocks the app the first time. The "Installing on a Mac" chapter of the included `MANUAL.md` shows how to allow it.
+
+          Each zip has the standalone app and the VST3 plugin for DAWs. The guitar cabinet sounds come from the AC30BMS Impulse Response Pack by km.202257.
+          EOF
+          gh release create "$TAG" MyAmpSim-Windows.zip MyAmpSim-macOS.zip --verify-tag --draft --title "My Amp Sim $TAG" --notes-file notes.md --generate-notes

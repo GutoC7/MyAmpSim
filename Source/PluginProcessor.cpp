@@ -71,6 +71,9 @@ MyAmpSimAudioProcessor::MyAmpSimAudioProcessor()
 {
     // Create a dedicated folder in the user's AppData/Application Support directory
     presetDirectory = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+#if JUCE_MAC
+        .getChildFile("Application Support") // JUCE only goes as far as ~/Library
+#endif
         .getChildFile("MyAmpSim").getChildFile("Presets");
 
     presetDirectory.createDirectory();

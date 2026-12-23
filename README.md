@@ -4,7 +4,7 @@
 ![C++](https://img.shields.io/badge/C++-17-blue.svg)
 ![JUCE](https://img.shields.io/badge/JUCE-8.0-darkorange.svg)
 ![CMake](https://img.shields.io/badge/CMake-3.20+-green.svg)
-![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20VST3%20%7C%20Standalone-lightgrey.svg)
+![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20VST3%20%7C%20Standalone-lightgrey.svg)
 
 ## 📌 Overview
 Developed as a deep dive into Digital Signal Processing (DSP) and real-time audio architecture, **My Amp Sim** is a fully functional, zero-latency virtual guitar rig. It features a completely dynamic 20-slot routing matrix, multi-threaded audio visualization, and a suite of mathematically modeled effects ranging from 4x oversampled tube distortion to AMDF-tracked polyphonic synthesizers.
@@ -42,4 +42,8 @@ cmake ..
 cmake --build . --config Release
 3. Locate the Binaries: The compiled files will be automatically placed in out/build/x64-Release/MyAmpSim_artefacts/
 	Run the Standalone .exe directly, or copy the .vst3 file into C:\Program Files\Common Files\VST3 to use it in your DAW.
+```
 
+**Ready-made builds:** GitHub Actions builds and tests the Windows and macOS versions for every pull request and every change to `main` (`.github/workflows/build.yml`). Open a run in the **Actions** tab and download them under **Artifacts** (you need to be signed in to GitHub). The Mac version is for Apple chips and macOS 11 or newer, and the [manual](MANUAL.md) explains how to open it the first time.
+
+**Making a release:** set the new version in `CMakeLists.txt`, then push a tag with the same number, such as `v1.0.0`. When the builds and tests pass, a draft with both downloads appears under **Releases**, ready to publish.
