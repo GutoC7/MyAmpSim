@@ -21,6 +21,8 @@ public:
     {
         // Scan the directory for all .xml files and populate the array
         presetFiles = presetDir.findChildFiles(juce::File::findFiles, false, "*.xml");
+        juce::File::NaturalFileComparator byName(false);
+        presetFiles.sort(byName); // Windows lists files by name, but macOS lists them in any order
         presetList.updateContent();
     }
 

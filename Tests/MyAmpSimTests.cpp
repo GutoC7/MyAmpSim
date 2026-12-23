@@ -62,6 +62,7 @@ public:
         testCabinetAndMidiState();
         testAmpVoices();
         testPresetInstaller();
+        testPresetDrawer();
         testKnobSmoothing();
         testDelayQuality();
         testChorusMix();
@@ -901,6 +902,24 @@ private:
             expect(level > -30.0 && level < 0.0, name + ": " + juce::String(level, 1) + " dB");
         }
         parent.deleteRecursively();
+    }
+
+    void testPresetDrawer()
+    {
+        beginTest("The preset drawer lists the presets in alphabetical order");
+        const auto folder = juce::File::createTempFile("drawer");
+        folder.createDirectory();
+        for (auto* name : { "Metallica", "aerosmith", "Tone 10", "Bon Jovi", "Tone 2", "AC-DC" })
+            folder.getChildFile(juce::String(name) + ".xml").create();
+
+        juce::StringArray listed;
+        PresetDrawer drawer(folder, [&](const juce::File& file) { listed.add(file.getFileNameWithoutExtension()); });
+        const auto now = juce::Time::getCurrentTime();
+        const juce::MouseEvent click(juce::Desktop::getInstance().getMainMouseSource(), {}, juce::ModifierKeys(),
+            1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &drawer, &drawer, now, {}, now, 2, false);
+        for (int row = 0; row < drawer.getNumRows(); ++row) drawer.listBoxItemDoubleClicked(row, click);
+        expectEquals(listed.joinIntoString(", "), juce::String("AC-DC, aerosmith, Bon Jovi, Metallica, Tone 2, Tone 10"));
+        folder.deleteRecursively();
     }
 
     // Plays a sine and returns the largest jump in slope: a click shows up as a high number
