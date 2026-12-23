@@ -1,0 +1,224 @@
+// Saving and loading: DAW sessions, presets, cabinet and MIDI mappings
+#include "PluginProcessor.h"
+#include "BinaryData.h"
+
+void MyAmpSimAudioProcessor::loadCabinetIR(const juce::File& file)
+{
+    const bool found = file.existsAsFile();
+    if (found) getCabinet().loadImpulseResponse(file);
+    else getCabinet().clearImpulseResponse();
+    rememberCabinet(CabinetSource::file, file.getFullPathName(), !found);
+}
+
+void MyAmpSimAudioProcessor::loadBuiltInIR(int index)
+{
+    if (index < 0 || index >= BinaryData::namedResourceListSize) return;
+
+    int dataSizeInBytes = 0;
+    const char* resourceData = BinaryData::getNamedResource(BinaryData::namedResourceList[index], dataSizeInBytes);
+    if (resourceData == nullptr) return;
+
+    getCabinet().loadImpulseResponseFromMemory(resourceData, static_cast<size_t>(dataSizeInBytes));
+    rememberCabinet(CabinetSource::factory, BinaryData::originalFilenames[index], false);
+}
+
+void MyAmpSimAudioProcessor::clearCabinet()
+{
+    getCabinet().clearImpulseResponse();
+    rememberCabinet(CabinetSource::none, {}, false);
+}
+
+MyAmpSimAudioProcessor::CabinetInfo MyAmpSimAudioProcessor::getCabinetInfo() const
+{
+    const juce::ScopedLock lock(cabinetLock);
+    return cabinetInfo;
+}
+
+int MyAmpSimAudioProcessor::findFactoryCabinet(const juce::String& fileName)
+{
+    for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
+        if (fileName == BinaryData::originalFilenames[i]) return i;
+    return -1;
+}
+
+void MyAmpSimAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
+{
+    auto xml = createStateXml();
+    if (xml->getChildByName("MIDIMAP") == nullptr) xml->createNewChildElement("MIDIMAP"); // Remember "no mappings" too
+    copyXmlToBinary(*xml, destData);
+}
+
+void MyAmpSimAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
+{
+    if (auto xml = getXmlFromBinary(data, sizeInBytes)) {
+        // The recorded loop is never saved in a session, so never come back mid-recording either
+        setParameterInXml(*xml, "loop_state", 0.0f);
+        applyStateXml(*xml);
+    }
+}
+
+bool MyAmpSimAudioProcessor::savePreset(const juce::File& presetFile)
+{
+    return createStateXml()->writeTo(presetFile);
+}
+
+bool MyAmpSimAudioProcessor::loadPresetSilently(const juce::File& presetFile)
+{
+    if (!presetFile.existsAsFile()) return false;
+
+    auto xml = juce::XmlDocument::parse(presetFile);
+    if (xml == nullptr || !xml->hasTagName(apvts.state.getType())) return false;
+
+    // Factory presets only list the knobs they change, while saved ones list every knob
+    const bool isFactoryPreset = xml->getChildByAttribute("id", "master_vol") == nullptr;
+
+    // These belong to the player and not to the tone, so switching presets leaves them alone.
+    // Keeping all of the looper's settings lets a loop play on while the tone changes.
+    for (auto* id : { "input_mode", "master_vol", "loop_state", "loop_level", "byp_17" })
+        setParameterInXml(*xml, id, apvts.getRawParameterValue(id)->load());
+
+    applyStateXml(*xml);
+
+    // Factory presets are built around a cabinet. If none has been picked yet, load the default one.
+    if (isFactoryPreset && getCabinetInfo().source == CabinetSource::none)
+        loadBuiltInIR(juce::jmax(0, findFactoryCabinet("AC30BMS SM57 0 (km.202257).wav")));
+
+    return true;
+}
+
+std::unique_ptr<juce::XmlElement> MyAmpSimAudioProcessor::createStateXml()
+{
+    auto xml = apvts.copyState().createXml();
+    xml->deleteAllChildElementsWithTagName("ROUTING"); // Drop any routing tags that sneaked in
+
+    auto* routingXml = xml->createNewChildElement("ROUTING");
+    for (int i = 0; i < numSlots; ++i) routingXml->setAttribute("slot" + juce::String(i), routingMap[i].load());
+
+    const auto cabinet = getCabinetInfo();
+    auto* cabinetXml = xml->createNewChildElement("CABINET");
+    // Saved by name: the index changes whenever a file is added to Assets
+    if (cabinet.source == CabinetSource::factory) cabinetXml->setAttribute("factory", cabinet.name);
+    if (cabinet.source == CabinetSource::file) cabinetXml->setAttribute("file", cabinet.name);
+
+    juce::XmlElement* midiXml = nullptr;
+    for (size_t cc = 0; cc < ccBindings.size(); ++cc) {
+        if (auto* param = ccBindings[cc].load()) {
+            if (midiXml == nullptr) midiXml = xml->createNewChildElement("MIDIMAP");
+            auto* binding = midiXml->createNewChildElement("CC");
+            binding->setAttribute("number", (int)cc);
+            binding->setAttribute("param", param->paramID);
+        }
+    }
+    return xml;
+}
+
+bool MyAmpSimAudioProcessor::applyStateXml(juce::XmlElement& xml)
+{
+    if (!xml.hasTagName(apvts.state.getType())) return false;
+
+    // Use the LAST routing tag (ignores the old corrupted parasite tags)
+    juce::XmlElement* routing = nullptr;
+    for (auto* child : xml.getChildIterator())
+        if (child->hasTagName("ROUTING")) routing = child;
+
+    if (routing != nullptr) applyRouting(*routing);
+    xml.deleteAllChildElementsWithTagName("ROUTING");
+
+    // Older files have no cabinet or MIDI section. In that case the current ones stay.
+    if (auto* cabinetXml = xml.getChildByName("CABINET")) applyCabinet(*cabinetXml);
+    if (auto* midiXml = xml.getChildByName("MIDIMAP")) applyMidiMap(*midiXml);
+    xml.deleteAllChildElementsWithTagName("CABINET");
+    xml.deleteAllChildElementsWithTagName("MIDIMAP");
+
+    apvts.replaceState(juce::ValueTree::fromXml(xml));
+    return true;
+}
+
+void MyAmpSimAudioProcessor::applyCabinet(const juce::XmlElement& xml)
+{
+    const auto current = getCabinetInfo();
+
+    if (xml.hasAttribute("factory")) {
+        const auto name = xml.getStringAttribute("factory");
+        if (current.source == CabinetSource::factory && current.name == name) return; // Already loaded
+
+        const int index = findFactoryCabinet(name);
+        if (index >= 0) {
+            loadBuiltInIR(index);
+        }
+        else {
+            getCabinet().clearImpulseResponse();
+            rememberCabinet(CabinetSource::factory, name, true);
+        }
+    }
+    else if (xml.hasAttribute("file")) {
+        const auto path = xml.getStringAttribute("file");
+        if (current.source == CabinetSource::file && current.name == path && !current.missing) return;
+
+        if (juce::File::isAbsolutePath(path)) {
+            loadCabinetIR(juce::File(path));
+        }
+        else { // A path from another operating system
+            getCabinet().clearImpulseResponse();
+            rememberCabinet(CabinetSource::file, path, true);
+        }
+    }
+    else if (current.source != CabinetSource::none) {
+        clearCabinet();
+    }
+}
+
+void MyAmpSimAudioProcessor::applyMidiMap(const juce::XmlElement& xml)
+{
+    std::array<juce::RangedAudioParameter*, 128> loaded{};
+    for (auto* binding : xml.getChildWithTagNameIterator("CC")) {
+        const int cc = binding->getIntAttribute("number", -1);
+        if (cc >= 0 && cc < 128) loaded[(size_t)cc] = apvts.getParameter(binding->getStringAttribute("param"));
+    }
+    for (size_t cc = 0; cc < loaded.size(); ++cc) ccBindings[cc].store(loaded[cc]);
+}
+
+void MyAmpSimAudioProcessor::rememberCabinet(CabinetSource source, const juce::String& name, bool missing)
+{
+    {
+        const juce::ScopedLock lock(cabinetLock);
+        cabinetInfo.source = source;
+        cabinetInfo.name = name;
+        cabinetInfo.missing = missing;
+    }
+    ++cabinetVersion;
+}
+
+void MyAmpSimAudioProcessor::applyRouting(const juce::XmlElement& routing)
+{
+    int slots[numSlots];
+    bool isPedalUsed[numSlots] = { false };
+
+    for (int slot = 0; slot < numSlots; ++slot) {
+        int pedalID = routing.getIntAttribute("slot" + juce::String(slot), slot);
+        const bool valid = pedalID >= 0 && pedalID < numSlots && !isPedalUsed[pedalID];
+        slots[slot] = valid ? pedalID : -1;
+        if (valid) isPedalUsed[pedalID] = true;
+    }
+
+    // Heal corrupted or missing slots with the pedals that are left over
+    int nextPedal = 0;
+    for (auto& pedalID : slots) {
+        if (pedalID != -1) continue;
+        while (isPedalUsed[nextPedal]) ++nextPedal;
+        pedalID = nextPedal;
+        isPedalUsed[nextPedal] = true;
+    }
+
+    for (int slot = 0; slot < numSlots; ++slot) routingMap[slot].store(slots[slot]);
+}
+
+void MyAmpSimAudioProcessor::setParameterInXml(juce::XmlElement& xml, const juce::String& paramID, float value)
+{
+    auto* param = xml.getChildByAttribute("id", paramID);
+    if (param == nullptr) {
+        param = xml.createNewChildElement("PARAM");
+        param->setAttribute("id", paramID);
+    }
+    param->setAttribute("value", value);
+}

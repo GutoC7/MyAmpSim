@@ -4,7 +4,10 @@ juce_generate_juce_header(MyAmpSimTests)
 
 target_sources(MyAmpSimTests PRIVATE
     MyAmpSimTests.cpp
-    ../Source/PluginProcessor.cpp)
+    ../Source/PluginProcessor.cpp
+    ../Source/PluginState.cpp
+    ../Source/PluginParameters.cpp
+    ../Source/PluginEditor.cpp)
 
 target_compile_definitions(MyAmpSimTests PRIVATE
     JUCE_WEB_BROWSER=0
