@@ -84,6 +84,11 @@ public:
             };
         addAndMakeVisible(btnMidiLearn);
 
+        stereoToggle.setButtonText("STEREO IN");
+        stereoToggle.setTooltip("Off: input 1 feeds both sides. On: keep inputs 1 and 2 as left and right.");
+        addAndMakeVisible(stereoToggle);
+        stereoAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.apvts, "input_mode", stereoToggle);
+
         killAllButton.setButtonText("RESET ALL SETTINGS");
         killAllButton.setColour(juce::TextButton::buttonColourId, juce::Colours::darkred);
         killAllButton.onClick = [this] {
@@ -108,12 +113,10 @@ public:
 
         presetDrawer = std::make_unique<PresetDrawer>(audioProcessor.presetDirectory,
             [this](const juce::File& f) {
-                audioProcessor.loadPresetSilently(f);
+                loadPreset(f);
 
-                // Close the drawer and force the UI to update the knobs/pedals
+                // Close the drawer
                 targetDrawerX = -250.0f;
-                updateVisibilities();
-                repaint();
             });
 
         // Add the drawer last so it always draws ON TOP of the pedals
@@ -130,21 +133,12 @@ public:
                 [this](const juce::FileChooser& fc) {
                     juce::File file = fc.getResult();
                     if (file != juce::File{}) {
-                        auto state = audioProcessor.apvts.copyState();
-                        std::unique_ptr<juce::XmlElement> xml(state.createXml());
-
-                        // SCORCHED EARTH POLICY
-                        xml->deleteAllChildElementsWithTagName("ROUTING");
-
-                        auto* routingXml = new juce::XmlElement("ROUTING");
-                        for (int i = 0; i < 20; ++i) routingXml->setAttribute("slot" + juce::String(i), audioProcessor.routingMap[i].load());
-                        xml->addChildElement(routingXml);
-                        xml->writeTo(file);
+                        audioProcessor.savePreset(file);
                     }
                 });
             };
 
-        // --- LOAD PRESET (Armored Version) ---
+        // --- LOAD PRESET ---
         addAndMakeVisible(btnLoad);
         btnLoad.setColour(juce::TextButton::buttonColourId, juce::Colours::darkorange);
         btnLoad.onClick = [this] {
@@ -153,54 +147,7 @@ public:
             fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                 [this](const juce::FileChooser& fc) {
                     juce::File file = fc.getResult();
-                    if (file.existsAsFile()) {
-                        std::unique_ptr<juce::XmlElement> xmlState = juce::XmlDocument::parse(file);
-                        if (xmlState != nullptr) {
-
-                            // 1. Find the LAST routing tag
-                            juce::XmlElement* bestRouting = nullptr;
-                            for (auto* child : xmlState->getChildIterator()) {
-                                if (child->hasTagName("ROUTING")) bestRouting = child;
-                            }
-
-                            if (bestRouting != nullptr) {
-                                for (int slot = 0; slot < 20; ++slot) {
-                                    audioProcessor.routingMap[slot].store(bestRouting->getIntAttribute("slot" + juce::String(slot), slot));
-                                }
-                            }
-
-                            // 2. Scrub XML and Load Knobs
-                            xmlState->deleteAllChildElementsWithTagName("ROUTING");
-                            audioProcessor.apvts.replaceState(juce::ValueTree::fromXml(*xmlState));
-
-                            // 3. UI IMMUNE SYSTEM: Guarantee 1-to-1 button mapping
-                            bool slotFilled[20] = { false };
-                            for (auto* btn : rackButtons) {
-                                int targetSlot = -1;
-
-                                // Look for where the Audio Engine placed this pedal
-                                for (int s = 0; s < 20; ++s) {
-                                    if (audioProcessor.routingMap[s].load() == btn->fixedPedalID && !slotFilled[s]) {
-                                        targetSlot = s;
-                                        break;
-                                    }
-                                }
-
-                                // If the XML was hopelessly corrupt, shove the button in the first empty slot to save the UI
-                                if (targetSlot == -1) {
-                                    for (int s = 0; s < 20; ++s) {
-                                        if (!slotFilled[s]) { targetSlot = s; break; }
-                                    }
-                                }
-
-                                btn->currentSlotIndex = targetSlot;
-                                slotFilled[targetSlot] = true;
-                            }
-
-                            resized();
-                            repaint();
-                        }
-                    }
+                    if (file.existsAsFile()) loadPreset(file);
                 });
             };
 
@@ -238,6 +185,7 @@ public:
         // Add them to the UI but keep them hidden initially
         for (auto* block : pedalBlocks) addChildComponent(block);
 
+        syncRackButtonsToRoutingMap(); // The pedals may have been reordered before this window opened
         updateVisibilities();
         startTimerHz(30);
     }
@@ -245,6 +193,40 @@ public:
     ~MyAmpSimEditor() override
     {
         setLookAndFeel(nullptr);
+    }
+
+    void loadPreset(const juce::File& file)
+    {
+        if (!audioProcessor.loadPresetSilently(file)) {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Load Preset",
+                file.getFileName() + " is not a My Amp Sim preset.");
+            return;
+        }
+
+        syncRackButtonsToRoutingMap();
+        updateVisibilities();
+        repaint();
+    }
+
+    // Moves every rack button to the slot where the audio engine has its pedal. Returns true if any moved.
+    bool syncRackButtonsToRoutingMap()
+    {
+        bool anyMoved = false;
+
+        for (auto* btn : rackButtons) {
+            for (int slot = 0; slot < MyAmpSimAudioProcessor::numSlots; ++slot) {
+                if (audioProcessor.routingMap[slot].load() == btn->fixedPedalID) {
+                    if (btn->currentSlotIndex != slot) {
+                        btn->currentSlotIndex = slot;
+                        anyMoved = true;
+                    }
+                    break;
+                }
+            }
+        }
+
+        if (anyMoved) resized();
+        return anyMoved;
     }
 
     void swapRouting(int slotA, int slotB)
@@ -255,19 +237,14 @@ public:
         audioProcessor.routingMap[slotA].store(dspPedalB);
         audioProcessor.routingMap[slotB].store(dspPedalA);
 
-        // 2. Find the two UI buttons sitting in those slots and swap their slot assignments
-        for (auto* btn : rackButtons) {
-            if (btn->currentSlotIndex == slotA) btn->currentSlotIndex = slotB;
-            else if (btn->currentSlotIndex == slotB) btn->currentSlotIndex = slotA;
-        }
-
-        // 3. Force the UI to visually reorganize itself based on the new slots
-        resized();
+        // 2. Move the UI buttons to match
+        syncRackButtonsToRoutingMap();
     }
 
     void timerCallback() override
     {
-        bool needsRepaint = false;
+        // Catches pedal orders restored by the DAW while this window is open
+        bool needsRepaint = syncRackButtonsToRoutingMap();
 
         for (int i = 0; i < 20; ++i) {
             auto* paramPtr = audioProcessor.apvts.getRawParameterValue("byp_" + juce::String(i));
@@ -362,8 +339,9 @@ public:
         // TUNER SCREEN 
         if (tunerToggle.getToggleState())
         {
-            // Positioned dynamically to float right beside the toggle button
-            juce::Rectangle<float> tunerBounds(250.0f, 90.0f, 130.0f, 80.0f);
+            // Sits under the master volume, clear of every control
+            const int tunerX = getWidth() - 190, tunerY = 280;
+            juce::Rectangle<float> tunerBounds((float)tunerX, (float)tunerY, 130.0f, 80.0f);
 
             g.setColour(juce::Colours::black.withAlpha(0.85f));
             g.fillRoundedRectangle(tunerBounds, 5.0f);
@@ -377,10 +355,10 @@ public:
                 juce::StringArray notes = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
                 noteName = notes[midiNote % 12];
                 g.setFont(15.0f);
-                g.drawText(juce::String(lastHz, 1) + " Hz", 250, 130, 130, 30, juce::Justification::centred);
+                g.drawText(juce::String(lastHz, 1) + " Hz", tunerX, tunerY + 40, 130, 30, juce::Justification::centred);
             }
             g.setFont(30.0f);
-            g.drawText(noteName, 250, 90, 130, 50, juce::Justification::centred);
+            g.drawText(noteName, tunerX, tunerY, 130, 50, juce::Justification::centred);
         }
         
         // glowing LEDs for active pedals in the rack
@@ -454,6 +432,7 @@ public:
         bypassToggle.setBounds(20, 100, 100, 30);
         tunerToggle.setBounds(130, 100, 100, 30);
 		btnMidiLearn.setBounds(240, 100, 100, 30);
+        stereoToggle.setBounds(350, 100, 100, 30);
 
         btnMidiLearn.setButtonText("MIDI LEARN");
         btnMidiLearn.setColour(juce::ToggleButton::textColourId, juce::Colours::white);
@@ -506,10 +485,10 @@ private:
     juce::OwnedArray<juce::Component> pedalBlocks;
 
     juce::TextButton killAllButton;
-    juce::ToggleButton bypassToggle, tunerToggle, btnMidiLearn;
+    juce::ToggleButton bypassToggle, tunerToggle, btnMidiLearn, stereoToggle;
     juce::Slider masterVol;
     juce::TextButton btnTogglePresets{ "PRESETS" };
     std::unique_ptr<PresetDrawer> presetDrawer;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> volAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment, stereoAttachment;
 };

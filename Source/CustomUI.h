@@ -497,9 +497,9 @@ public:
 
     void timerCallback() override
     {
-        if (processor.nextFFTBlockReady) {
+        if (processor.nextFFTBlockReady.load(std::memory_order_acquire)) {
             drawNextFrameOfSpectrum();
-            processor.nextFFTBlockReady = false;
+            processor.nextFFTBlockReady.store(false, std::memory_order_release);
             repaint();
         }
     }
@@ -539,12 +539,14 @@ public:
         juce::Path newFftPath;
         int numBins = processor.fftSize / 2;
         bool firstFft = true;
-        float minFreq = 48000.0f / (float)processor.fftSize;
-        float maxFreq = 20000.0f;
+        const double hostRate = processor.getSampleRate();
+        const float sampleRate = hostRate > 0.0 ? (float)hostRate : 48000.0f; // 0 until the host starts audio
+        float minFreq = sampleRate / (float)processor.fftSize;
+        float maxFreq = juce::jmin(20000.0f, sampleRate * 0.5f);
 
         for (int i = 1; i < numBins; ++i)
         {
-            float freq = (i * 48000.0f) / (float)processor.fftSize;
+            float freq = (i * sampleRate) / (float)processor.fftSize;
             if (freq > maxFreq) break;
             if (freq < minFreq) continue;
 

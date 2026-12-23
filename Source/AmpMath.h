@@ -1,5 +1,7 @@
 #pragma once
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 class MultiDistortion
@@ -84,6 +86,7 @@ public:
         if (readIndex < 0.0f) readIndex += buffer.size();
 
         int cleanReadIndex = (int)readIndex;
+        if (cleanReadIndex >= (int)buffer.size()) cleanReadIndex = 0; // Float rounding can land exactly on the end
         float delayedSample = buffer[cleanReadIndex];
 
         buffer[writeIndex] = inputSample + (delayedSample * feedbackAmount);
@@ -126,10 +129,31 @@ class PitchTracker
 public:
     PitchTracker() { std::fill(buffer, buffer + 2048, 0.0f); }
 
-    void prepare(double sr) { sampleRate = sr; }
+    void prepare(double sr)
+    {
+        // The analysis window only holds 2048 samples, so high sample rates are averaged
+        // down to the 44.1-64 kHz range first. 44.1 and 48 kHz are left untouched.
+        decimation = std::max(1, static_cast<int>(sr / 44100.0));
+        sampleRate = sr / decimation;
+
+        std::fill(buffer, buffer + 2048, 0.0f);
+        writeIdx = 0;
+        smoothedHz = 0.0f;
+        env = 0.0f;
+        decimationSum = 0.0f;
+        decimationCount = 0;
+    }
 
     void process(float sample)
     {
+        if (decimation > 1) {
+            decimationSum += sample;
+            if (++decimationCount < decimation) return;
+            sample = decimationSum / static_cast<float>(decimation);
+            decimationSum = 0.0f;
+            decimationCount = 0;
+        }
+
         // 1. Track the volume envelope to act as a noise gate
         env = env * 0.99f + std::abs(sample) * 0.01f;
 
@@ -153,12 +177,14 @@ private:
     float buffer[2048];
     int writeIdx = 0;
     float smoothedHz = 0.0f, env = 0.0f;
+    int decimation = 1, decimationCount = 0;
+    float decimationSum = 0.0f;
 
     void computeAMDF()
     {
         // Search range: ~60 Hz (Low B string) to ~1000 Hz (High frets)
         int minLag = static_cast<int>(sampleRate / 1000.0f);
-        int maxLag = static_cast<int>(sampleRate / 60.0f);
+        int maxLag = std::min(1024, static_cast<int>(sampleRate / 60.0f)); // Never read past the 2048-sample buffer
 
         float minVal = 1e9f;
         int bestLag = -1;
