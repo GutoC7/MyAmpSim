@@ -45,6 +45,9 @@ target_sources(MyAmpSim PRIVATE
 # There is no VST2 version to stay compatible with. Without this, JUCE refuses to compile the VST3
 target_compile_definitions(MyAmpSim PUBLIC JUCE_VST3_CAN_REPLACE_VST2=0)
 
+# The plugin never goes online, so leave out JUCE's web browser and download code
+target_compile_definitions(MyAmpSim PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+
 # link the required JUCE modules
 target_link_libraries(MyAmpSim PRIVATE
     juce::juce_audio_utils
