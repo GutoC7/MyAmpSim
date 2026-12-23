@@ -25,7 +25,7 @@ jobs:
         run: |
           cmake -B build -DMYAMPSIM_BUILD_TESTS=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build build --config Release --parallel
+          cmake --build build --config Release --target MyAmpSim_Standalone MyAmpSim_VST3
 
       - name: Zip
         run: |
@@ -40,6 +40,12 @@ jobs:
           path: MyAmpSim-Windows.zip
           archive: false # Already a zip
           if-no-files-found: error
+
+      # Built after the plugin and one file at a time: Microsoft's compiler crashed here when everything was built at once
+      - name: Build the tests
+        env:
+          _CL_: /MP1 # Extra compiler option, which replaces JUCE's /MP (one compiler per processor core)
+        run: cmake --build build --config Release --target MyAmpSimTests
 
       - name: Run the tests
         run: ctest --test-dir build -C Release --output-on-failure
