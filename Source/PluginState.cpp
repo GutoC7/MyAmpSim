@@ -1,6 +1,43 @@
 // Saving and loading: DAW sessions, presets, cabinet and MIDI mappings
 #include "PluginProcessor.h"
 #include "BinaryData.h"
+#include <cmath>
+
+// Presets get shared, so a preset file is not trusted: a broken or hostile one must not hang, crash or phone home.
+static std::unique_ptr<juce::XmlElement> readPresetFile(const juce::File& file)
+{
+    constexpr juce::int64 maxBytes = 1024 * 1024; // A real preset is a few kB
+    if (!file.existsAsFile() || file.getSize() > maxBytes) return nullptr;
+
+    // A DOCTYPE can pull in other files, or unfold into gigabytes of text. Presets never have one.
+    const auto text = file.loadFileAsString();
+    if (text.containsIgnoreCase("<!DOCTYPE")) return nullptr;
+    return juce::parseXML(text);
+}
+
+// Windows sends your login details to any server whose files are opened (\\server\file.wav). So a preset may only
+// point to this computer. Without the slashes, the cabinet shows up as "File not found" and is never opened.
+static void blockNetworkCabinet(juce::XmlElement& preset, const juce::String& currentCabinet)
+{
+    auto* cabinet = preset.getChildByName("CABINET");
+    if (cabinet == nullptr || !cabinet->hasAttribute("file")) return;
+
+    const auto path = cabinet->getStringAttribute("file");
+    const bool isDrivePath = path.length() > 1 && path[1] == ':';
+    const bool isUnixPath = path.startsWithChar('/') && path[1] != '/' && path[1] != '\\';
+    if (!isDrivePath && !isUnixPath && path != currentCabinet)
+        cabinet->setAttribute("file", path.trimCharactersAtStart("\\/?."));
+}
+
+// "nan" is a valid number in a file. In the delay's feedback, it goes round and round and keeps breaking up the sound.
+static void dropInvalidValues(juce::XmlElement& state)
+{
+    for (int i = state.getNumChildElements(); --i >= 0;) {
+        auto* child = state.getChildElement(i);
+        if (child->hasAttribute("value") && !std::isfinite((float)child->getDoubleAttribute("value")))
+            state.removeChildElement(child, true);
+    }
+}
 
 void MyAmpSimAudioProcessor::loadCabinetIR(const juce::File& file)
 {
@@ -65,9 +102,7 @@ bool MyAmpSimAudioProcessor::savePreset(const juce::File& presetFile)
 
 bool MyAmpSimAudioProcessor::loadPresetSilently(const juce::File& presetFile)
 {
-    if (!presetFile.existsAsFile()) return false;
-
-    auto xml = juce::XmlDocument::parse(presetFile);
+    auto xml = readPresetFile(presetFile);
     if (xml == nullptr || !xml->hasTagName(apvts.state.getType())) return false;
 
     // Factory presets only list the knobs they change, while saved ones list every knob
@@ -78,6 +113,7 @@ bool MyAmpSimAudioProcessor::loadPresetSilently(const juce::File& presetFile)
     for (auto* id : { "input_mode", "master_vol", "loop_state", "loop_level", "byp_17" })
         setParameterInXml(*xml, id, apvts.getRawParameterValue(id)->load());
 
+    blockNetworkCabinet(*xml, getCabinetInfo().name);
     applyStateXml(*xml);
 
     // Factory presets are built around a cabinet. If none has been picked yet, load the default one.
@@ -137,6 +173,7 @@ bool MyAmpSimAudioProcessor::applyStateXml(juce::XmlElement& xml)
     xml.deleteAllChildElementsWithTagName("CABINET");
     xml.deleteAllChildElementsWithTagName("MIDIMAP");
 
+    dropInvalidValues(xml);
     apvts.replaceState(juce::ValueTree::fromXml(xml));
     return true;
 }

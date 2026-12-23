@@ -2,42 +2,32 @@
 #include <JuceHeader.h>
 #include "AudioEffect.h"
 
-// --- PEDAL 2: CABINET SIMULATOR ---
+// --- CABINET SIMULATOR ---
 // (No APVTS parameters since it has no knobs)
 class CabinetPedal : public AudioEffect
 {
 public:
-    CabinetPedal() = default;
-
     void prepare(double sampleRate, int samplesPerBlock) override
     {
-        juce::dsp::ProcessSpec spec{ sampleRate, static_cast<juce::uint32>(samplesPerBlock), 2 };
-        convolution.prepare(spec);
+        convolution.prepare(stereoSpec(sampleRate, samplesPerBlock));
     }
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
-        if (isBypassed && isBypassed->load() > 0.5f) return;
-
-        // Convolution requires wrapping the buffer in an AudioBlock
-        juce::dsp::AudioBlock<float> block(buffer);
-        juce::dsp::ProcessContextReplacing<float> context(block);
-
-        convolution.process(context);
+        if (isOff()) return;
+        processInPlace(convolution, buffer);
     }
 
-    // Custom function to load the .wav file from the UI
+    // Both loaders trim silence and normalize the IR automatically
     void loadImpulseResponse(const juce::File& file)
     {
-        // Trims silence and normalizes the IR automatically
-        convolution.loadImpulseResponse(file, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::yes, 0);
+        convolution.loadImpulseResponse(file, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::yes, maxImpulseSamples);
     }
-    
-    // Load IR directly from compiled RAM
+
     void loadImpulseResponseFromMemory(const void* sourceData, size_t sourceDataSize)
     {
         convolution.loadImpulseResponse(sourceData, sourceDataSize,
-            juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::yes, 0);
+            juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::yes, maxImpulseSamples);
     }
 
     // Back to no cabinet: a single full-level sample passes the audio through unchanged
@@ -49,8 +39,10 @@ public:
             juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
     }
 
-    juce::String getName() const override { return "Cab"; }
-
 private:
+    // A cabinet IR is well under a second. Reading at most 10 seconds (at 48 kHz) keeps a whole song,
+    // picked by mistake, from overloading the audio thread.
+    static constexpr size_t maxImpulseSamples = 480000;
+
     juce::dsp::Convolution convolution;
 };

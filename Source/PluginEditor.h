@@ -26,8 +26,8 @@ public:
     // Switches a pedal on or off
     void togglePedal(int pedalID);
 
-    // Moves every rack button to the slot where the audio engine has its pedal. Returns true if any moved.
-    bool syncRackButtonsToRoutingMap();
+    // Moves every rack button to the slot where the audio engine has its pedal.
+    void syncRackButtonsToRoutingMap();
 
     // Takes a pedal out of the chain and puts it back in at another slot. The pedals in between shift along.
     void movePedal(int pedalID, int toSlot);
@@ -66,7 +66,15 @@ private:
     // -1 when the mouse is well away from the rack
     int slotAt(juce::Point<int> mouse) const;
 
+    juce::Rectangle<float> meterBounds() const;
+
     void layoutRack(bool animate);
+
+    void updateRackColours();
+
+    // Opens a file window, and calls onChosen unless it is cancelled
+    void chooseFile(const juce::String& title, juce::File::SpecialLocationType folder, const juce::String& pattern,
+        juce::FileBrowserComponent::FileChooserFlags mode, std::function<void(const juce::File&)> onChosen);
 
     // Greys out the arrows when there is nothing to undo or redo, and says what they are about
     void refreshUndoButtons();
@@ -74,14 +82,10 @@ private:
     MyAmpSimAudioProcessor& audioProcessor;
     int currentSelectedPedalID = 0; // Tracks which pedal's knobs are visible
     float meterLevel = 0.0f; // Smooths out the meter animation
-    float targetDrawerX = -250.0f; // Hidden off-screen by default
-    float currentDrawerX = -250.0f;
-    bool pedalStates[20] = {
-        true, true, true, true, true,
-        true, true, true, true, true,
-        true, true, true, true, true,
-        true, true, true, true, true
-    };
+    static constexpr int rackHeight = 85, drawerWidth = 250;
+    float targetDrawerX = -(float)drawerWidth; // Hidden off-screen by default
+    float currentDrawerX = -(float)drawerWidth;
+    std::array<bool, MyAmpSimAudioProcessor::numSlots> pedalIsOff{}; // What the lights on the rack show
 
     juce::OwnedArray<DraggableRackButton> rackButtons;
     juce::ComponentAnimator rackAnimator;
@@ -100,6 +104,5 @@ private:
     juce::TooltipWindow tooltips{ this }; // Without this, no tooltip ever shows
     juce::TextButton btnTogglePresets{ "PRESETS" };
     std::unique_ptr<PresetDrawer> presetDrawer;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> volAttachment, presetLevelAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment, stereoAttachment;
 };

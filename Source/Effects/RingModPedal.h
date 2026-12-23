@@ -1,11 +1,11 @@
 #pragma once
 #include <JuceHeader.h>
-#include <cmath>
 #include <atomic>
+#include <cmath>
 #include "../DSP/ParameterSmoother.h"
 #include "AudioEffect.h"
 
-// --- PEDAL 20: RING MODULATOR ---
+// --- RING MODULATOR ---
 class RingModPedal : public AudioEffect
 {
 public:
@@ -13,7 +13,8 @@ public:
         : freq(freqParam), mix(mixParam) {
     }
 
-    void prepare(double sampleRate, int samplesPerBlock) override {
+    void prepare(double sampleRate, int) override
+    {
         currentSampleRate = sampleRate;
         phase = 0.0f;
         smoothFreq.reset(sampleRate, 0.02);
@@ -22,27 +23,25 @@ public:
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
-        if (isBypassed && isBypassed->load() > 0.5f) return;
+        if (isOff()) return;
 
+        constexpr float twoPi = juce::MathConstants<float>::twoPi;
         smoothFreq.setTargetValue(freq->load());
-        float currentMix = mix->load();
+        const float currentMix = mix->load();
 
+        auto* const* data = buffer.getArrayOfWritePointers();
         for (int i = 0; i < buffer.getNumSamples(); ++i)
         {
             const float mod = std::sin(phase);
-
-            for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
-            {
-                auto& sample = buffer.getWritePointer(channel)[i];
+            for (int channel = 0; channel < numChannels; ++channel) {
+                auto& sample = data[channel][i];
                 sample = (sample * (1.0f - currentMix)) + (sample * mod * currentMix);
             }
 
-            phase += juce::MathConstants<float>::twoPi * smoothFreq.getNextValue() / (float)currentSampleRate;
-            if (phase >= juce::MathConstants<float>::twoPi)
-                phase -= juce::MathConstants<float>::twoPi;
+            phase += twoPi * smoothFreq.getNextValue() / (float)currentSampleRate;
+            if (phase >= twoPi) phase -= twoPi;
         }
     }
-    juce::String getName() const override { return "RingMod"; }
 
 private:
     std::atomic<float>* freq, * mix;

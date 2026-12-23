@@ -1,6 +1,5 @@
 #pragma once
 #include <JuceHeader.h>
-#include <juce_dsp/juce_dsp.h>
 #include <array>
 #include <atomic>
 #include "DSP/PitchTracker.h"
@@ -49,14 +48,14 @@ public:
     juce::dsp::WindowingFunction<float> window{ fftSize, juce::dsp::WindowingFunction<float>::hann };
 
     float fifo[fftSize];
-    std::atomic<int> fifoIndex{ 0 };
+    int fifoIndex = 0; // Only used by the audio thread
     std::atomic<bool> nextFFTBlockReady{ false }; // Hands fftData and waveData back and forth between the threads
 
     float fftData[fftSize * 2]; // 2x size because FFT calculates complex numbers
     float waveData[fftSize]; // copy for the oscilloscope
 
-    // The Audio Thread calls this thousands of times a second
-    void pushNextSampleIntoFifo(float sample);
+    // Called by the audio thread
+    void sendToVisualizer(const float* samples, int numSamples);
 
     // --- CABINET ---
     enum class CabinetSource { none, factory, file };
@@ -92,7 +91,7 @@ public:
     static constexpr int numSlots = 20;
     static constexpr int cabPedalIndex = 7, looperPedalIndex = 17;
     static constexpr int eqPedalIndex = 4; // Position of the EQ in the pedalboard, where the visualizer listens
-    std::atomic<int> routingMap[numSlots];
+    std::atomic<int> routingMap[numSlots]; // The pedal ID in each slot. Always holds valid IDs
 
     // The short names on the rack, by pedal ID
     static const juce::StringArray& getPedalNames();
@@ -146,6 +145,9 @@ private:
     // Each knob has one controller, so a new one replaces the old. Never allocates: the audio thread uses it too.
     void assignCC(int cc, juce::RangedAudioParameter* param);
 
+    void handleMidi(const juce::MidiMessage& msg);
+
+    std::atomic<float>* masterVolume = apvts.getRawParameterValue("master_vol");
     std::atomic<float>* presetLevel = apvts.getRawParameterValue("preset_level");
     std::atomic<float>* inputMode = apvts.getRawParameterValue("input_mode");
 

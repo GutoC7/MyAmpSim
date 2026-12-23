@@ -56,6 +56,8 @@ public:
         testRackSync();
         testDragging();
         testState();
+        testSavedSwitches();
+        testHostilePresets();
         testPresetSwitching();
         testCabinetAndMidiState();
         testAmpVoices();
@@ -571,6 +573,50 @@ private:
         expectEquals(b.routingMap[0].load(), 5);
     }
 
+    void testSavedSwitches()
+    {
+        beginTest("A saved preset lists every pedal switch, on or off");
+        juce::TemporaryFile file(".xml");
+        Processor p;
+        p.savePreset(file.getFile());
+        const auto xml = juce::parseXML(file.getFile());
+        for (int i = 0; i < Processor::numSlots; ++i) {
+            auto* param = xml->getChildByAttribute("id", "byp_" + juce::String(i));
+            expect(param != nullptr && param->getDoubleAttribute("value") == 1.0);
+        }
+    }
+
+    void testHostilePresets()
+    {
+        juce::TemporaryFile file(".xml");
+        const auto load = [&](Processor& p, const juce::String& text) {
+            file.getFile().replaceWithText(text);
+            return p.loadPresetSilently(file.getFile());
+            };
+
+        beginTest("A preset with an impossible value cannot break the sound");
+        Processor p;
+        prepare(p);
+        for (auto* value : { "nan", "inf", "-inf" }) {
+            expect(load(p, "<Parameters><PARAM id=\"eq_low\" value=\"" + juce::String(value) + "\"/><PARAM id=\"drive\" value=\"33\"/>"
+                "<PARAM id=\"byp_4\" value=\"0\"/></Parameters>"));
+            expectWithinAbsoluteError(get(p, "eq_low"), 0.0f, 0.001f, value);
+            expectWithinAbsoluteError(get(p, "drive"), 33.0f, 0.01f, "the rest of the preset still loads");
+        }
+
+        beginTest("A preset never opens a cabinet on another computer");
+        for (auto* path : { "\\\\server\\share\\cab.wav", "//server/share/cab.wav", "\\/server/cab.wav", "\\??\\UNC\\server\\cab.wav" }) {
+            expect(load(p, "<Parameters><CABINET file=\"" + juce::String(path) + "\"/></Parameters>"));
+            const auto cabinet = p.getCabinetInfo();
+            expect(cabinet.missing && !juce::File::isAbsolutePath(cabinet.name), cabinet.name);
+            expect(cabinet.name.endsWith("cab.wav"));
+        }
+
+        beginTest("Presets with a DOCTYPE or an unreasonable size are refused");
+        expect(!load(p, "<!DOCTYPE Parameters [<!ENTITY a \"33\">]><Parameters><PARAM id=\"drive\" value=\"&a;\"/></Parameters>"));
+        expect(!load(p, "<Parameters>" + juce::String::repeatedString(" ", 1100000) + "</Parameters>"));
+    }
+
     void testPresetSwitching()
     {
         beginTest("Switching presets keeps the master volume and the recorded loop");
@@ -896,20 +942,20 @@ private:
     {
         beginTest("Delay: a moving delay time stays smooth and keeps the treble");
         DelayLine line;
-        line.prepare(48000.0);
+        line.prepare(48000.0, 1.0);
         float worst = 0.0f, last = 0.0f, last2 = 0.0f;
         for (int i = 0; i < 48000; ++i) {
-            const float out = line.process(std::sin(0.0131f * (float)(i % 480000)), 0.0f, 0.3f + 0.0000005f * (float)i, 48000.0f);
+            const float out = line.process(std::sin(0.0131f * (float)(i % 480000)), 0.0f, 0.3f + 0.0000005f * (float)i);
             if (i > 20000) worst = juce::jmax(worst, std::abs(out - 2.0f * last + last2));
             last2 = last;
             last = out;
         }
         expectLessThan(worst, 0.001f); // Whole-sample steps gave about 0.013
 
-        line.prepare(48000.0);
+        line.prepare(48000.0, 1.0);
         float peak = 0.0f;
         for (int i = 0; i < 48000; ++i) {
-            const float out = line.process(std::sin(juce::MathConstants<float>::twoPi * 0.125f * (float)(i % 8)), 0.0f, 0.30001f, 48000.0f);
+            const float out = line.process(std::sin(juce::MathConstants<float>::twoPi * 0.125f * (float)(i % 8)), 0.0f, 0.30001f);
             if (i > 30000) peak = juce::jmax(peak, std::abs(out));
         }
         expectGreaterThan(peak, 0.9f); // 6 kHz, halfway between two samples

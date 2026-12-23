@@ -39,21 +39,28 @@ int MyAmpSimAudioProcessor::findCC(const juce::RangedAudioParameter* param) cons
     return -1;
 }
 
-void MyAmpSimAudioProcessor::pushNextSampleIntoFifo(float sample)
+void MyAmpSimAudioProcessor::sendToVisualizer(const float* samples, int numSamples)
 {
-    // When the tunnel is full...
-    if (fifoIndex == fftSize) {
-        // ...and the UI has finished drawing the last frame...
-        if (!nextFFTBlockReady.load(std::memory_order_acquire)) {
-            // ...push the new block of audio into the public array for the UI to read
-            std::fill(fftData, fftData + (fftSize * 2), 0.0f);
-            std::copy(fifo, fifo + fftSize, fftData);
-            std::copy(fifo, fifo + fftSize, waveData);
-            nextFFTBlockReady.store(true, std::memory_order_release);
+    while (numSamples > 0) {
+        // When the tunnel is full...
+        if (fifoIndex == fftSize) {
+            // ...and the UI has finished drawing the last frame...
+            if (!nextFFTBlockReady.load(std::memory_order_acquire)) {
+                // ...copy the new block of audio into the public arrays for the UI to read
+                std::fill(fftData + fftSize, fftData + fftSize * 2, 0.0f);
+                std::copy(fifo, fifo + fftSize, fftData);
+                std::copy(fifo, fifo + fftSize, waveData);
+                nextFFTBlockReady.store(true, std::memory_order_release);
+            }
+            fifoIndex = 0;
         }
-        fifoIndex = 0;
+
+        const int count = juce::jmin(numSamples, fftSize - fifoIndex);
+        std::copy(samples, samples + count, fifo + fifoIndex);
+        fifoIndex += count;
+        samples += count;
+        numSamples -= count;
     }
-    fifo[fifoIndex++] = sample;
 }
 
 MyAmpSimAudioProcessor::MyAmpSimAudioProcessor()
@@ -66,50 +73,45 @@ MyAmpSimAudioProcessor::MyAmpSimAudioProcessor()
     presetDirectory = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
         .getChildFile("MyAmpSim").getChildFile("Presets");
 
-    if (!presetDirectory.exists()) {
-        presetDirectory.createDirectory();
-    }
+    presetDirectory.createDirectory();
+    PresetFactory::installDefaultPresets(presetDirectory); // run the first-time setup to populate the folder with some presets
 
-		PresetFactory::installDefaultPresets(presetDirectory); // run the first-time setup to populate the folder with some presets
+    // The live value of a knob, which the pedals read while they play
+    const auto knob = [this](const juce::String& id) { return apvts.getRawParameterValue(id); };
 
+    // The position in this list is the pedal's ID, so keep it in the order of getPedalNames()
     // 0-7: Dynamics, Pitch, and Drive (Top Row)
-    pedalboard.push_back(std::make_unique<NoiseGatePedal>(apvts.getRawParameterValue("ng_thresh"), apvts.getRawParameterValue("ng_ratio"), apvts.getRawParameterValue("ng_att"), apvts.getRawParameterValue("ng_rel")));
-    pedalboard.push_back(std::make_unique<CompressorPedal>(apvts.getRawParameterValue("cmp_thresh"), apvts.getRawParameterValue("cmp_ratio"), apvts.getRawParameterValue("cmp_att"), apvts.getRawParameterValue("cmp_rel")));
-    pedalboard.push_back(std::make_unique<BoosterPedal>(apvts.getRawParameterValue("bst_gain")));
-    pedalboard.push_back(std::make_unique<DistortionPedal>(apvts.getRawParameterValue("drive"), apvts.getRawParameterValue("dist_type")));
-    pedalboard.push_back(std::make_unique<EqPedal>(apvts.getRawParameterValue("eq_low"), apvts.getRawParameterValue("eq_mid"), apvts.getRawParameterValue("eq_high")));
-    pedalboard.push_back(std::make_unique<PitchShifterPedal>(apvts.getRawParameterValue("ps_semi"), apvts.getRawParameterValue("ps_mix")));
-    pedalboard.push_back(std::make_unique<OctaverPedal>(apvts.getRawParameterValue("oct_semi"), apvts.getRawParameterValue("oct_mix")));
+    pedalboard.push_back(std::make_unique<NoiseGatePedal>(knob("ng_thresh"), knob("ng_ratio"), knob("ng_att"), knob("ng_rel")));
+    pedalboard.push_back(std::make_unique<CompressorPedal>(knob("cmp_thresh"), knob("cmp_ratio"), knob("cmp_att"), knob("cmp_rel")));
+    pedalboard.push_back(std::make_unique<BoosterPedal>(knob("bst_gain")));
+    pedalboard.push_back(std::make_unique<DistortionPedal>(knob("drive"), knob("dist_type")));
+    pedalboard.push_back(std::make_unique<EqPedal>(knob("eq_low"), knob("eq_mid"), knob("eq_high")));
+    pedalboard.push_back(std::make_unique<PitchShifterPedal>(knob("ps_semi"), knob("ps_mix")));
+    pedalboard.push_back(std::make_unique<OctaverPedal>(knob("oct_semi"), knob("oct_mix")));
     pedalboard.push_back(std::make_unique<CabinetPedal>());
 
     // 8-19: Modulation, Time, and Synths (Bottom Row)
-    pedalboard.push_back(std::make_unique<AutoWahPedal>(apvts.getRawParameterValue("wah_rate"), apvts.getRawParameterValue("wah_depth"), apvts.getRawParameterValue("wah_q"),
-        apvts.getRawParameterValue("wah_mode"), apvts.getRawParameterValue("wah_sens"), guitarInput));
-    pedalboard.push_back(std::make_unique<PhaserPedal>(apvts.getRawParameterValue("phs_rate"), apvts.getRawParameterValue("phs_depth"), apvts.getRawParameterValue("phs_freq"), apvts.getRawParameterValue("phs_feed")));
-    pedalboard.push_back(std::make_unique<FlangerPedal>(apvts.getRawParameterValue("flg_rate"), apvts.getRawParameterValue("flg_depth"), apvts.getRawParameterValue("flg_feed")));
-    pedalboard.push_back(std::make_unique<TremoloPedal>(apvts.getRawParameterValue("trem_depth"), apvts.getRawParameterValue("trem_rate")));
-    pedalboard.push_back(std::make_unique<ChorusPedal>(apvts.getRawParameterValue("cho_rate"), apvts.getRawParameterValue("cho_depth"), apvts.getRawParameterValue("cho_mix")));
-    pedalboard.push_back(std::make_unique<DelayPedal>(apvts.getRawParameterValue("delay_time"), apvts.getRawParameterValue("delay_feed"), apvts.getRawParameterValue("delay_mix")));
-    pedalboard.push_back(std::make_unique<ReverbPedal>(apvts.getRawParameterValue("rvb_room"), apvts.getRawParameterValue("rvb_damp"), apvts.getRawParameterValue("rvb_mix")));
-    pedalboard.push_back(std::make_unique<AcousticSimPedal>(apvts.getRawParameterValue("ac_body"), apvts.getRawParameterValue("ac_air"), apvts.getRawParameterValue("ac_reso")));
-    pedalboard.push_back(std::make_unique<GuitarSynthPedal>(apvts.getRawParameterValue("syn_type"), apvts.getRawParameterValue("syn_mix"), apvts.getRawParameterValue("syn_tone"), &currentPitchHz, &midiPitchHz));
-    pedalboard.push_back(std::make_unique<LooperPedal>(apvts.getRawParameterValue("loop_state"), apvts.getRawParameterValue("loop_level")));
-    pedalboard.push_back(std::make_unique<BitcrusherPedal>(apvts.getRawParameterValue("bc_bits"), apvts.getRawParameterValue("bc_down")));
-    pedalboard.push_back(std::make_unique<RingModPedal>(apvts.getRawParameterValue("rm_freq"), apvts.getRawParameterValue("rm_mix")));
+    pedalboard.push_back(std::make_unique<AutoWahPedal>(knob("wah_rate"), knob("wah_depth"), knob("wah_q"),
+        knob("wah_mode"), knob("wah_sens"), guitarInput));
+    pedalboard.push_back(std::make_unique<PhaserPedal>(knob("phs_rate"), knob("phs_depth"), knob("phs_freq"), knob("phs_feed")));
+    pedalboard.push_back(std::make_unique<FlangerPedal>(knob("flg_rate"), knob("flg_depth"), knob("flg_feed")));
+    pedalboard.push_back(std::make_unique<TremoloPedal>(knob("trem_depth"), knob("trem_rate")));
+    pedalboard.push_back(std::make_unique<ChorusPedal>(knob("cho_rate"), knob("cho_depth"), knob("cho_mix")));
+    pedalboard.push_back(std::make_unique<DelayPedal>(knob("delay_time"), knob("delay_feed"), knob("delay_mix")));
+    pedalboard.push_back(std::make_unique<ReverbPedal>(knob("rvb_room"), knob("rvb_damp"), knob("rvb_mix")));
+    pedalboard.push_back(std::make_unique<AcousticSimPedal>(knob("ac_body"), knob("ac_air"), knob("ac_reso")));
+    pedalboard.push_back(std::make_unique<GuitarSynthPedal>(knob("syn_type"), knob("syn_mix"), knob("syn_tone"), &currentPitchHz, &midiPitchHz));
+    pedalboard.push_back(std::make_unique<LooperPedal>(knob("loop_state"), knob("loop_level")));
+    pedalboard.push_back(std::make_unique<BitcrusherPedal>(knob("bc_bits"), knob("bc_down")));
+    pedalboard.push_back(std::make_unique<RingModPedal>(knob("rm_freq"), knob("rm_mix")));
 
-    // Setup Routing mapping and FORCE default state to Bypassed (Off)
-    for (int i = 0; i < 20; ++i) {
-        routingMap[i].store(i); // Safely initialize the map
-
-        // Only attempt to bind the bypass switch if the pedal actually exists
-        if (i < pedalboard.size()) {
-            juce::String bypassID = "byp_" + juce::String(i);
-            pedalboard[i]->isBypassed = apvts.getRawParameterValue(bypassID);
-
-            if (auto* param = apvts.getParameter(bypassID)) {
-                param->setValueNotifyingHost(1.0f);
-            }
-        }
+    jassert((int)pedalboard.size() == numSlots);
+    for (int i = 0; i < numSlots; ++i) {
+        routingMap[i].store(i);
+        const auto bypassID = "byp_" + juce::String(i);
+        pedalboard[(size_t)i]->isBypassed = knob(bypassID);
+        // Already the default, but setting it makes saved sessions and presets list every switch
+        apvts.getParameter(bypassID)->setValueNotifyingHost(1.0f);
     }
 }
 
@@ -120,21 +122,17 @@ void MyAmpSimAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     guitarInput.setSize(1, samplesPerBlock);
     guitarInput.clear();
     masterGain.reset(sampleRate, 0.02);
-    masterGain.setCurrentAndTargetValue(apvts.getRawParameterValue("master_vol")->load());
+    masterGain.setCurrentAndTargetValue(masterVolume->load());
     levelBeforeLooper.reset(sampleRate, 0.02);
     levelAtEnd.reset(sampleRate, 0.02);
     updatePresetLevel(true);
 
-    // Prepare every pedal in the chain
-    for (auto& pedal : pedalboard)
-    {
-        pedal->prepare(sampleRate, samplesPerBlock);
-    }
-
-    // Tell the DAW how late the audio comes out, so it can line it up with other tracks
     int latency = 0;
-    for (auto& pedal : pedalboard) latency += pedal->getLatencySamples();
-    setLatencySamples(latency);
+    for (auto& pedal : pedalboard) {
+        pedal->prepare(sampleRate, samplesPerBlock);
+        latency += pedal->getLatencySamples();
+    }
+    setLatencySamples(latency); // Tells the DAW how late the audio comes out, so it can line it up with other tracks
 }
 
 bool MyAmpSimAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -145,94 +143,67 @@ bool MyAmpSimAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) 
         && (input == juce::AudioChannelSet::mono() || input == juce::AudioChannelSet::stereo());
 }
 
+void MyAmpSimAudioProcessor::handleMidi(const juce::MidiMessage& msg)
+{
+    if (msg.isNoteOn()) {
+        midiPitchHz.store((float)juce::MidiMessage::getMidiNoteInHertz(msg.getNoteNumber()));
+    }
+    else if (msg.isNoteOff()) {
+        // Letting go of an older key does not stop the newest note
+        const auto releasedHz = (float)juce::MidiMessage::getMidiNoteInHertz(msg.getNoteNumber());
+        if (std::abs(releasedHz - midiPitchHz.load()) < 1.0f) midiPitchHz.store(0.0f);
+    }
+    else if (msg.isController()) { // Hardware knobs and expression pedals
+        const int cc = msg.getControllerNumber();
+
+        // 1. In learn mode, give it to the waiting knob, or remember it for the next knob clicked
+        if (auto* waiting = learnTarget.exchange(nullptr)) assignCC(cc, waiting);
+        else if (isMidiLearnActive.load() && cc != lastLearnedCC.load()) lastMovedCC.store(cc);
+
+        // 2. If it is mapped, turn the knob
+        auto* param = cc < (int)ccBindings.size() ? ccBindings[(size_t)cc].load() : nullptr;
+        if (param != nullptr) param->setValueNotifyingHost((float)msg.getControllerValue() / 127.0f);
+    }
+}
+
 void MyAmpSimAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
+    const int numSamples = buffer.getNumSamples();
 
-    // read MIDI keyboard events
+    // Longer messages (SysEx) mean nothing here, and reading one would allocate memory
     for (const auto metadata : midiMessages)
-    {
-        auto msg = metadata.getMessage();
-        if (msg.isNoteOn()) {
-            midiPitchHz.store((float)juce::MidiMessage::getMidiNoteInHertz(msg.getNoteNumber()));
-        }
-        else if (msg.isNoteOff()) {
-            if (std::abs((float)juce::MidiMessage::getMidiNoteInHertz(msg.getNoteNumber()) - midiPitchHz.load()) < 1.0f) {
-                midiPitchHz.store(0.0f);
-            }
-        }
-        // ---> ADD THIS NEW BLOCK: Catch hardware knobs & expression pedals <---
-        else if (msg.isController()) {
-            int cc = msg.getControllerNumber();
-            float val = msg.getControllerValue() / 127.0f; // Normalize 0-127 into 0.0-1.0
-
-            // 1. In learn mode, give it to the waiting knob, or remember it for the next knob clicked
-            if (auto* waiting = learnTarget.exchange(nullptr)) assignCC(cc, waiting);
-            else if (isMidiLearnActive.load() && cc != lastLearnedCC.load()) lastMovedCC.store(cc);
-
-            // 2. If it's already mapped, physically turn the parameter under the hood!
-            if (cc >= 0 && cc < (int)ccBindings.size()) {
-                if (auto* param = ccBindings[(size_t)cc].load())
-                    param->setValueNotifyingHost(val);
-            }
-        }
-    }
-
-    // Clear garbage memory
-    for (auto i = getTotalNumInputChannels(); i < getTotalNumOutputChannels(); ++i)
-    {
-        buffer.clear(i, 0, buffer.getNumSamples());
-    }
+        if (metadata.numBytes <= 3) handleMidi(metadata.getMessage());
 
     // Mono: the guitar on input 1 feeds both sides. Stereo keeps the right input as it is.
     const bool keepStereoInput = getTotalNumInputChannels() > 1 && inputMode->load() > 0.5f;
-    if (!keepStereoInput && buffer.getNumChannels() > 1)
-        buffer.copyFrom(1, 0, buffer, 0, 0, buffer.getNumSamples());
+    if (!keepStereoInput) buffer.copyFrom(1, 0, buffer, 0, 0, numSamples);
 
     // (avoidReallocating = true: this only allocates if the host exceeds its own maximum block size)
-    guitarInput.setSize(1, buffer.getNumSamples(), false, false, true);
-    guitarInput.copyFrom(0, 0, buffer, 0, 0, buffer.getNumSamples());
+    guitarInput.setSize(1, numSamples, false, false, true);
+    guitarInput.copyFrom(0, 0, buffer, 0, 0, numSamples);
+    inputPeak.store(guitarInput.getMagnitude(0, numSamples));
 
-    inputPeak.store(buffer.getMagnitude(0, 0, buffer.getNumSamples()));
-
-    auto* readPointer = buffer.getReadPointer(0);
-    for (int i = 0; i < buffer.getNumSamples(); ++i)
-    {
-        tuner.process(readPointer[i]);
-    }
-    currentPitchHz.store(tuner.getHz()); // Update the shared variable for the GUI to read
-
+    const auto* guitar = guitarInput.getReadPointer(0);
+    for (int i = 0; i < numSamples; ++i) tuner.process(guitar[i]);
+    currentPitchHz.store(tuner.getHz());
 
     updatePresetLevel(false);
 
-    // PROCESS AUDIO USING THE DYNAMIC ROUTING MAP
-    for (int i = 0; i < 20; ++i)
+    // Run the pedals in the order of the rack
+    for (auto& slot : routingMap)
     {
-        int pedalIndex = routingMap[i].load();
-        if (pedalIndex == looperPedalIndex) levelBeforeLooper.applyGain(buffer, buffer.getNumSamples());
-
-        // Never access the vector unless 100% sure the pedal exists
-        if (pedalIndex >= 0 && pedalIndex < pedalboard.size())
-        {
-            pedalboard[pedalIndex]->process(buffer);
-
-            // Capture the audio immediately after the EQ pedal processes it
-            if (pedalIndex == eqPedalIndex) {
-                auto* readPtr = buffer.getReadPointer(0); // We only need the Left channel for visuals
-                for (int s = 0; s < buffer.getNumSamples(); ++s) {
-                    pushNextSampleIntoFifo(readPtr[s]);
-                }
-            }
-        }
+        const int pedalID = slot.load();
+        if (pedalID == looperPedalIndex) levelBeforeLooper.applyGain(buffer, numSamples);
+        pedalboard[(size_t)pedalID]->process(buffer);
+        if (pedalID == eqPedalIndex) sendToVisualizer(buffer.getReadPointer(0), numSamples); // Left is enough for visuals
     }
 
-    levelAtEnd.applyGain(buffer, buffer.getNumSamples());
-    masterGain.setTargetValue(apvts.getRawParameterValue("master_vol")->load());
-    masterGain.applyGain(buffer, buffer.getNumSamples());
+    levelAtEnd.applyGain(buffer, numSamples);
+    masterGain.setTargetValue(masterVolume->load());
+    masterGain.applyGain(buffer, numSamples);
 
-    // Calculate the maximum volume of this block and send it to the UI
-    float currentPeak = buffer.getMagnitude(0, buffer.getNumSamples());
-    outputPeak.store(currentPeak);
+    outputPeak.store(buffer.getMagnitude(0, numSamples));
 }
 
 bool MyAmpSimAudioProcessor::isPresetLevelBeforeLooper() const

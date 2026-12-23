@@ -6,7 +6,7 @@
 #include "../DSP/ParameterSmoother.h"
 #include "AudioEffect.h"
 
-// --- PEDAL 4: DELAY ---
+// --- DELAY ---
 class DelayPedal : public AudioEffect
 {
 public:
@@ -14,55 +14,41 @@ public:
         : time(timeParam), feed(feedParam), mix(mixParam) {
     }
 
-    void prepare(double sampleRate, int samplesPerBlock) override
+    void prepare(double sampleRate, int) override
     {
         currentSampleRate = sampleRate;
-        delayLeft.prepare(sampleRate);
-        delayRight.prepare(sampleRate);
+        for (auto& line : delayLines) line.prepare(sampleRate, maxDelaySeconds);
         smoothDelayTime.reset(sampleRate, 0.05);
-
-        // Initialize smoother with the pointer's value
         smoothDelayTime.setCurrentAndTarget(getTargetTime());
     }
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
-        if (isBypassed && isBypassed->load() > 0.5f) return;
+        if (isOff()) return;
 
         smoothDelayTime.setTargetValue(getTargetTime());
-        float dFeed = feed->load();
-        float dMix = mix->load();
+        const float currentFeed = feed->load();
+        const float currentMix = mix->load();
 
-        auto* leftData = buffer.getWritePointer(0);
-        auto* rightData = (buffer.getNumChannels() > 1) ? buffer.getWritePointer(1) : nullptr;
-
+        auto* const* data = buffer.getArrayOfWritePointers();
         for (int i = 0; i < buffer.getNumSamples(); ++i)
         {
-            float smoothTime = smoothDelayTime.getNextValue();
-
-            float inL = leftData[i];
-            float echoL = delayLeft.process(inL, dFeed, smoothTime, currentSampleRate);
-            leftData[i] = inL + (echoL * dMix);
-
-            if (rightData)
-            {
-                float inR = rightData[i];
-                float echoR = delayRight.process(inR, dFeed, smoothTime, currentSampleRate);
-                rightData[i] = inR + (echoR * dMix);
+            const float smoothTime = smoothDelayTime.getNextValue();
+            for (int channel = 0; channel < numChannels; ++channel) {
+                auto& sample = data[channel][i];
+                sample += delayLines[channel].process(sample, currentFeed, smoothTime) * currentMix;
             }
         }
     }
-    juce::String getName() const override { return "Delay"; }
 
 private:
+    static constexpr double maxDelaySeconds = 1.0; // Matches the top of the delay_time range
+
     // Rests on a whole number of samples, where reading the delay loses no treble
     float getTargetTime() const { return (float)(std::round(time->load() * currentSampleRate) / currentSampleRate); }
 
-    DelayLine delayLeft;
-    DelayLine delayRight;
+    DelayLine delayLines[numChannels];
     ParameterSmoother smoothDelayTime;
-    std::atomic<float>* time;
-    std::atomic<float>* feed;
-    std::atomic<float>* mix;
+    std::atomic<float>* time, * feed, * mix;
     double currentSampleRate = 48000.0;
 };

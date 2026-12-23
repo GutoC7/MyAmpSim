@@ -6,7 +6,7 @@
 #include "../DSP/SimpleOscillator.h"
 #include "AudioEffect.h"
 
-// --- PEDAL 9: AUTO-WAH ---
+// --- AUTO-WAH ---
 class AutoWahPedal : public AudioEffect
 {
 public:
@@ -21,65 +21,50 @@ public:
     {
         currentSampleRate = sampleRate;
         lfo.reset();
+        envFollower.prepare(sampleRate, 5.0f, 120.0f);
 
-        // Setup a Bandpass Filter for the Wah sound
-        filterLeft.setType(juce::dsp::StateVariableTPTFilterType::bandpass);
-        filterRight.setType(juce::dsp::StateVariableTPTFilterType::bandpass);
-
-        juce::dsp::ProcessSpec spec;
-        spec.sampleRate = sampleRate;
-        spec.maximumBlockSize = samplesPerBlock;
-        spec.numChannels = 1;
-        filterLeft.prepare(spec);
-        filterRight.prepare(spec);
+        filter.setType(juce::dsp::StateVariableTPTFilterType::bandpass);
+        filter.prepare(stereoSpec(sampleRate, samplesPerBlock));
     }
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
-        if (isBypassed && isBypassed->load() > 0.5f) return;
+        if (isOff()) return;
 
-        float currentRate = rate->load();
-        float currentDepth = depth->load();
+        const float currentRate = rate->load();
+        const float currentDepth = depth->load();
         const bool followsPicking = mode->load() > 0.5f;
         const float envelopeGain = 2.5f * std::pow(36.0f, sensitivity->load());
         const auto* guitarData = guitar.getReadPointer(0);
 
         // Q (Resonance) is what gives a Wah pedal its "quack"
-        filterLeft.setResonance(q->load());
-        filterRight.setResonance(q->load());
+        filter.setResonance(q->load());
 
         auto* leftData = buffer.getWritePointer(0);
-        auto* rightData = (buffer.getNumChannels() > 1) ? buffer.getWritePointer(1) : nullptr;
+        auto* rightData = buffer.getWritePointer(1);
 
         for (int i = 0; i < buffer.getNumSamples(); ++i)
         {
-            // LFO outputs -1.0 to 1.0  (map this to a frequency sweep)
-            // Base frequency = 500Hz. Sweep goes up to 2500Hz depending on Depth.
-            float rawLfo = lfo.process(currentSampleRate, currentRate);
-            float sweepFreq = 500.0f + ((rawLfo + 1.0f) * 0.5f * 2000.0f * currentDepth);
+            // Both run all the time, so switching modes never starts from an old position
+            const float rawLfo = lfo.process((float)currentSampleRate, currentRate);
+            const float envelope = envFollower.process(guitarData[i]);
 
-            // The harder you pick, the further it opens (400Hz up to 2200Hz), and it closes as the note fades
-            const float envelope = envFollower.process(guitarData[i], 5.0f, 120.0f, (float)currentSampleRate);
-            if (followsPicking)
-                sweepFreq = 400.0f * std::pow(5.5f, currentDepth * std::tanh(envelope * envelopeGain));
+            // LFO: sweeps from 500Hz up to 2500Hz, depending on Depth.
+            // Envelope: the harder you pick, the further it opens (400Hz up to 2200Hz), and it closes as the note fades.
+            const float sweepFreq = followsPicking
+                ? 400.0f * std::pow(5.5f, currentDepth * std::tanh(envelope * envelopeGain))
+                : 500.0f + ((rawLfo + 1.0f) * 0.5f * 2000.0f * currentDepth);
 
-            filterLeft.setCutoffFrequency(sweepFreq);
-            leftData[i] = filterLeft.processSample(0, leftData[i]);
-
-            if (rightData)
-            {
-                filterRight.setCutoffFrequency(sweepFreq);
-                rightData[i] = filterRight.processSample(0, rightData[i]);
-            }
+            filter.setCutoffFrequency(sweepFreq);
+            leftData[i] = filter.processSample(0, leftData[i]);
+            rightData[i] = filter.processSample(1, rightData[i]);
         }
     }
-
-    juce::String getName() const override { return "AutoWah"; }
 
 private:
     SimpleOscillator lfo;
     EnvelopeFollower envFollower;
-    juce::dsp::StateVariableTPTFilter<float> filterLeft, filterRight;
+    juce::dsp::StateVariableTPTFilter<float> filter;
     std::atomic<float>* rate, * depth, * q, * mode, * sensitivity;
     const juce::AudioBuffer<float>& guitar;
     double currentSampleRate = 48000.0;
