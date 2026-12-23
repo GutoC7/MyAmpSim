@@ -1,0 +1,7 @@
+# Build output
+out/
+build/
+
+# Visual Studio
+.vs/
+*.user

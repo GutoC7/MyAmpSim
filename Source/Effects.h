@@ -11,7 +11,8 @@ public:
     virtual ~AudioEffect() = default;
     virtual void prepare(double sampleRate, int samplesPerBlock) = 0;
     virtual void process(juce::AudioBuffer<float>& buffer) = 0;
-    virtual juce::String getName() const = 0;
+    virtual juce::String getName() const = 0; // Allocates a string: never call this from the audio thread
+    virtual int getLatencySamples() const { return 0; }
 
     std::atomic<float>* isBypassed = nullptr;
 };
@@ -32,12 +33,31 @@ public:
         // The oversampler needs to know the block size to allocate memory safely
         oversampler.initProcessing(static_cast<size_t>(samplesPerBlock));
         oversampler.reset();
+
+        // Bypassed audio is delayed by the same amount, so the latency reported to the DAW is always true
+        latencySamples = juce::roundToInt(oversampler.getLatencyInSamples());
+        dryDelay.setSize(2, juce::jmax(1, latencySamples));
+        dryDelay.clear();
+        dryDelayPos = 0;
+        wasBypassed = true;
     }
+
+    int getLatencySamples() const override { return latencySamples; }
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
-        // If bypassed do absolutely nothing
-        if (isBypassed && isBypassed->load() > 0.5f) return;
+        const bool bypassed = isBypassed && isBypassed->load() > 0.5f;
+        processDryDelay(buffer, bypassed);
+
+        if (bypassed) {
+            wasBypassed = true;
+            return;
+        }
+
+        if (wasBypassed) {
+            oversampler.reset(); // Drop stale audio left in the filters from before the bypass
+            wasBypassed = false;
+        }
 
         float currentDrive = drive->load();
         int currentType = static_cast<int>(distType->load()); // 0=Tube, 1=OD, 2=Fuzz
@@ -67,6 +87,33 @@ private:
     std::atomic<float>* drive;
     std::atomic<float>* distType;
     juce::dsp::Oversampling<float> oversampler;
+
+    juce::AudioBuffer<float> dryDelay;
+    int dryDelayPos = 0, latencySamples = 0;
+    bool wasBypassed = true;
+
+    // Keeps the delay fed at all times, and only replaces the audio when the pedal is bypassed
+    void processDryDelay(juce::AudioBuffer<float>& buffer, bool replaceOutput)
+    {
+        if (latencySamples <= 0) return;
+
+        int pos = dryDelayPos;
+        for (int channel = 0; channel < juce::jmin(2, buffer.getNumChannels()); ++channel)
+        {
+            auto* data = buffer.getWritePointer(channel);
+            auto* delayData = dryDelay.getWritePointer(channel);
+            pos = dryDelayPos;
+
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+            {
+                float delayed = delayData[pos];
+                delayData[pos] = data[i];
+                if (replaceOutput) data[i] = delayed;
+                if (++pos >= latencySamples) pos = 0;
+            }
+        }
+        dryDelayPos = pos;
+    }
 };
 
 // --- PEDAL 2: CABINET SIMULATOR ---
@@ -105,6 +152,15 @@ public:
     {
         convolution.loadImpulseResponse(sourceData, sourceDataSize,
             juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::yes, 0);
+    }
+
+    // Back to no cabinet: a single full-level sample passes the audio through unchanged
+    void clearImpulseResponse()
+    {
+        juce::AudioBuffer<float> passthrough(1, 1);
+        passthrough.setSample(0, 0, 1.0f);
+        convolution.loadImpulseResponse(std::move(passthrough), 48000.0, juce::dsp::Convolution::Stereo::no,
+            juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
     }
 
     juce::String getName() const override { return "Cab"; }
@@ -265,6 +321,7 @@ public:
         juce::dsp::ProcessSpec spec{ sampleRate, static_cast<juce::uint32>(samplesPerBlock), 2 };
 
         chorus.prepare(spec);
+        dryBuffer.setSize(2, samplesPerBlock); // Allocated here so process() never has to
         warmthFilter.prepare(spec);
 
         // Analog Emulation: Roll off the harsh digital highs on the wet chorus signal
@@ -282,8 +339,10 @@ public:
         chorus.setFeedback(0.0f);
 
         // 1. Create a copy of the dry signal
-        juce::AudioBuffer<float> dryBuffer;
-        dryBuffer.makeCopyOf(buffer);
+        // (avoidReallocating = true: this only allocates if the host exceeds its own maximum block size)
+        dryBuffer.setSize(buffer.getNumChannels(), buffer.getNumSamples(), false, false, true);
+        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+            dryBuffer.copyFrom(channel, 0, buffer, channel, 0, buffer.getNumSamples());
 
         // 2. Process the main buffer through the Chorus
         juce::dsp::AudioBlock<float> block(buffer);
@@ -309,6 +368,7 @@ public:
 
 private:
     juce::dsp::Chorus<float> chorus;
+    juce::AudioBuffer<float> dryBuffer;
     juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>> warmthFilter;
     std::atomic<float>* rate, * depth, * mix;
 };
@@ -563,9 +623,10 @@ private:
     {
         lastLow = lowDb->load(); lastMid = midDb->load(); lastHigh = highDb->load();
 
-        *lowFilter.state = *juce::dsp::IIR::Coefficients<float>::makeLowShelf(currentSampleRate, 250.0f, 0.707f, juce::Decibels::decibelsToGain(lastLow));
-        *midFilter.state = *juce::dsp::IIR::Coefficients<float>::makePeakFilter(currentSampleRate, 1000.0f, 0.707f, juce::Decibels::decibelsToGain(lastMid));
-        *highFilter.state = *juce::dsp::IIR::Coefficients<float>::makeHighShelf(currentSampleRate, 4000.0f, 0.707f, juce::Decibels::decibelsToGain(lastHigh));
+        // ArrayCoefficients live on the stack, so this is safe on the audio thread
+        *lowFilter.state = juce::dsp::IIR::ArrayCoefficients<float>::makeLowShelf(currentSampleRate, 250.0f, 0.707f, juce::Decibels::decibelsToGain(lastLow));
+        *midFilter.state = juce::dsp::IIR::ArrayCoefficients<float>::makePeakFilter(currentSampleRate, 1000.0f, 0.707f, juce::Decibels::decibelsToGain(lastMid));
+        *highFilter.state = juce::dsp::IIR::ArrayCoefficients<float>::makeHighShelf(currentSampleRate, 4000.0f, 0.707f, juce::Decibels::decibelsToGain(lastHigh));
     }
 
     juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>> lowFilter, midFilter, highFilter;
@@ -676,6 +737,7 @@ public:
                 if (readPosB < 0.0f) readPosB += bufferLength;
 
                 // 3. Linear Interpolation for Head A (Removes Zipper Noise)
+                if (readPosA >= bufferLength) readPosA -= bufferLength; // Float rounding can land exactly on the end
                 int indexA1 = static_cast<int>(readPosA);
                 int indexA2 = indexA1 + 1;
                 if (indexA2 >= bufferLength) indexA2 -= bufferLength;
@@ -683,6 +745,7 @@ public:
                 float sampleA = delayData[indexA1] * (1.0f - fracA) + delayData[indexA2] * fracA;
 
                 // 4. Linear Interpolation for Head B
+                if (readPosB >= bufferLength) readPosB -= bufferLength;
                 int indexB1 = static_cast<int>(readPosB);
                 int indexB2 = indexB1 + 1;
                 if (indexB2 >= bufferLength) indexB2 -= bufferLength;
@@ -759,7 +822,8 @@ public:
         bodyFilter.prepare(spec);
         midScoop.prepare(spec);
         airFilter.prepare(spec);
-        bodyResonance.prepare(sampleRate);
+        for (auto& line : bodyResonance) line.prepare(sampleRate);
+        updateFilters();
 
         // Scoop the magnetic "boxy" mids permanently
         *midScoop.state = *juce::dsp::IIR::Coefficients<float>::makePeakFilter(sampleRate, 600.0f, 0.707f, juce::Decibels::decibelsToGain(-8.0f));
@@ -769,9 +833,9 @@ public:
     {
         if (isBypassed && isBypassed->load() > 0.5f) return;
 
-        // Dynamic EQs
-        *bodyFilter.state = *juce::dsp::IIR::Coefficients<float>::makeLowShelf(currentSampleRate, 150.0f, 0.707f, juce::Decibels::decibelsToGain(bodyDb->load()));
-        *airFilter.state = *juce::dsp::IIR::Coefficients<float>::makeHighShelf(currentSampleRate, 4000.0f, 0.707f, juce::Decibels::decibelsToGain(airDb->load()));
+        // Only recalculate filters if a knob actually moved
+        if (lastBody != bodyDb->load() || lastAir != airDb->load())
+            updateFilters();
 
         juce::dsp::AudioBlock<float> block(buffer);
         juce::dsp::ProcessContextReplacing<float> context(block);
@@ -782,10 +846,10 @@ public:
 
         // Add hollow wooden body resonance (a 3ms micro-delay)
         float mix = resoMix->load();
-        for (int channel = 0; channel < buffer.getNumChannels(); ++channel) {
+        for (int channel = 0; channel < juce::jmin(2, buffer.getNumChannels()); ++channel) {
             auto* data = buffer.getWritePointer(channel);
             for (int i = 0; i < buffer.getNumSamples(); ++i) {
-                float echo = bodyResonance.process(data[i], 0.4f, 0.003f, currentSampleRate);
+                float echo = bodyResonance[channel].process(data[i], 0.4f, 0.003f, currentSampleRate);
                 data[i] = data[i] + (echo * mix);
             }
         }
@@ -793,8 +857,17 @@ public:
     juce::String getName() const override { return "AcousticSim"; }
 
 private:
+    void updateFilters()
+    {
+        lastBody = bodyDb->load(); lastAir = airDb->load();
+
+        *bodyFilter.state = juce::dsp::IIR::ArrayCoefficients<float>::makeLowShelf(currentSampleRate, 150.0f, 0.707f, juce::Decibels::decibelsToGain(lastBody));
+        *airFilter.state = juce::dsp::IIR::ArrayCoefficients<float>::makeHighShelf(currentSampleRate, 4000.0f, 0.707f, juce::Decibels::decibelsToGain(lastAir));
+    }
+
     juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>> bodyFilter, midScoop, airFilter;
-    DelayLine bodyResonance;
+    DelayLine bodyResonance[2]; // One per channel, so left and right never bleed into each other
+    float lastBody = -100.0f, lastAir = -100.0f; // Track changes
     std::atomic<float>* bodyDb, * airDb, * resoMix;
     double currentSampleRate = 48000.0;
 };
@@ -837,7 +910,7 @@ public:
 
 			// Mix the synth tone with the original guitar signal based on the Mix knob
             leftData[i] = (inSample * (1.0f - currentMix)) + (synthTone * currentMix);
-            if (rightData) rightData[i] = leftData[i];
+            if (rightData) rightData[i] = (rightData[i] * (1.0f - currentMix)) + (synthTone * currentMix);
         }
     }
     juce::String getName() const override { return "GuitarSynth"; }
@@ -885,18 +958,21 @@ public:
             {
                 writePos = 0;
                 loopLength = 0;
-                looperBuffer.clear(); // Erase old loop
+                // No need to erase the old loop: it gets overwritten, and playback never reads past loopLength
             }
-            else if (lastState == 1 && (currentState == 2 || currentState == 3))
+            else
             {
-                // Transitioning out of Record: Lock in the total loop length
-                loopLength = writePos;
-                readPos = 0;
-            }
-            else if (currentState == 0) // Transition to stop
-            {
-                readPos = 0;
-                writePos = 0;
+                // Leaving Record, even straight to Stop: lock in the total loop length
+                if (lastState == 1) {
+                    loopLength = writePos;
+                    readPos = 0;
+                }
+
+                if (currentState == 0) // Transition to stop
+                {
+                    readPos = 0;
+                    writePos = 0;
+                }
             }
             lastState = currentState;
         }
@@ -969,7 +1045,13 @@ public:
         : bitDepth(bitsParam), downsampleFactor(rateParam) {
     }
 
-    void prepare(double sampleRate, int samplesPerBlock) override {}
+    void prepare(double sampleRate, int samplesPerBlock) override
+    {
+        for (int channel = 0; channel < 2; ++channel) {
+            sampleCounter[channel] = maxDownsample; // Grab a fresh sample straight away
+            heldSample[channel] = 0.0f;
+        }
+    }
 
     void process(juce::AudioBuffer<float>& buffer) override
     {
@@ -981,7 +1063,7 @@ public:
         // Calculate the number of discrete steps available at this bit-depth
         float steps = std::pow(2.0f, bits);
 
-        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+        for (int channel = 0; channel < juce::jmin(2, buffer.getNumChannels()); ++channel)
         {
             auto* data = buffer.getWritePointer(channel);
 
@@ -997,25 +1079,23 @@ public:
                     localHeld = std::round(sample * steps) / steps;
                     localCounter = 0;
                 }
-                else {
-                    localCounter++;
-                }
+                localCounter++;
 
                 // 2. Output the held sample (Sample Rate Reduction / Aliasing)
                 data[i] = localHeld;
             }
 
-            if (channel == buffer.getNumChannels() - 1) {
-                sampleCounter[channel] = localCounter;
-                heldSample[channel] = localHeld;
-            }
+            // Every channel has its own state, so save it for every channel
+            sampleCounter[channel] = localCounter;
+            heldSample[channel] = localHeld;
         }
     }
     juce::String getName() const override { return "Bitcrush"; }
 
 private:
     std::atomic<float>* bitDepth, * downsampleFactor;
-    int sampleCounter[2] = { 0, 0 };
+    static constexpr int maxDownsample = 50; // Matches the top of the bc_down range
+    int sampleCounter[2] = { maxDownsample, maxDownsample };
     float heldSample[2] = { 0.0f, 0.0f };
 };
 
