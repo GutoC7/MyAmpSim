@@ -19,6 +19,16 @@ else()
     message(FATAL_ERROR "CRITICAL: No .wav files were found in ${CMAKE_CURRENT_SOURCE_DIR}/Assets/")
 endif()
 
+# The page that the phone remote shows
+juce_add_binary_data(MyAmpSimRemoteData
+    HEADER_NAME "RemoteData.h"
+    NAMESPACE RemoteData
+    SOURCES
+        Source/Remote/Web/index.html
+        Source/Remote/Web/app.js
+        Source/Remote/Web/style.css
+)
+
 juce_add_plugin(MyAmpSim
     COMPANY_NAME "GutoC7 DSP"
     IS_SYNTH FALSE
@@ -32,6 +42,8 @@ juce_add_plugin(MyAmpSim
     FORMATS VST3 Standalone
     PRODUCT_NAME "My Amp Sim"
     ICON_BIG "Resources/icon.png"
+    # macOS shows this when the phone remote is turned on
+    PLIST_TO_MERGE "<plist><dict><key>NSLocalNetworkUsageDescription</key><string>Lets your phone or tablet control My Amp Sim.</string></dict></plist>"
 )
 
 # link C++ files
@@ -40,12 +52,14 @@ target_sources(MyAmpSim PRIVATE
     Source/PluginState.cpp
     Source/PluginParameters.cpp
     Source/PluginEditor.cpp
-    Source/UndoHistory.cpp)
+    Source/UndoHistory.cpp
+    Source/Remote/RemoteControl.cpp
+    Source/Remote/RemoteServer.cpp)
 
 # There is no VST2 version to stay compatible with. Without this, JUCE refuses to compile the VST3
 target_compile_definitions(MyAmpSim PUBLIC JUCE_VST3_CAN_REPLACE_VST2=0)
 
-# The plugin never goes online, so leave out JUCE's web browser and download code
+# The plugin never goes on the internet, so leave out JUCE's web browser and download code
 target_compile_definitions(MyAmpSim PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 
 # link the required JUCE modules
@@ -53,10 +67,12 @@ target_link_libraries(MyAmpSim PRIVATE
     juce::juce_audio_utils
     juce::juce_gui_basics
     juce::juce_dsp 
+    juce::juce_cryptography
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags
-    MyAmpSimBinaryData) 
+    MyAmpSimBinaryData
+    MyAmpSimRemoteData)
 
 juce_generate_juce_header(MyAmpSim)
 

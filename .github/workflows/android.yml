@@ -1,0 +1,42 @@
+# Builds the Android app that controls My Amp Sim from a phone or tablet.
+# The download is at the bottom of each run in the Actions tab, under "Artifacts".
+# Without the signing key it only checks that the app builds, because Android does not install unsigned apps.
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths: [Android/**, .github/workflows/android.yml]
+  pull_request:
+    paths: [Android/**, .github/workflows/android.yml]
+  workflow_dispatch: # Adds a "Run workflow" button
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest # Comes with Java and the Android SDK
+    timeout-minutes: 30
+    env:
+      KEY: ${{ secrets.MYAMPSIM_ANDROID_KEY }} # The key file as base64
+      MYAMPSIM_KEY_PASSWORD: ${{ secrets.MYAMPSIM_ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        working-directory: Android
+        run: |
+          if [ -n "$KEY" ]; then
+            export MYAMPSIM_KEY_FILE="$RUNNER_TEMP/key.jks"
+            echo "$KEY" | base64 -d > "$MYAMPSIM_KEY_FILE"
+          fi
+          JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon assembleRelease
+          if [ -n "$KEY" ]; then cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/MyAmpSimRemote.apk"; fi
+
+      - uses: actions/upload-artifact@v7
+        if: env.KEY != ''
+        with:
+          path: MyAmpSimRemote.apk
+          archive: false
+          if-no-files-found: error

@@ -35,6 +35,27 @@ You can also right-click any knob to learn a controller, remove it, or remove al
 
 Your mappings are saved with your DAW session and in any preset you save. Loading a preset that has no mappings keeps your current ones.
 
+### 📱 Phone and tablet remote
+You can control everything you play with from an Android phone or tablet: presets, pedals and their order, knobs, cabinets, the looper, the tuner, undo and the master volume. The computer and the phone have to be on the same network.
+
+**The first time:**
+1. Install `MyAmpSimRemote.apk` on the phone or tablet (see below).
+2. On the computer, click the small phone button to the left of the pedal screen, and tick **Allow phone and tablet control**. If Windows asks about the network, allow access on **private networks**.
+3. Open the app and tap your computer in the list.
+4. Type the pairing code shown on the computer. You only do this once for each device.
+
+Phone control is off every time My Amp Sim starts, so repeat step 2 when you want to use it. The app then connects by itself.
+
+**On the phone:** drag a knob up or down, or double-tap it for its default. Tap a pedal to open it, double-tap it to switch it on or off, and hold it to drag it to another place in the chain.
+
+**Installing the app:** copy `MyAmpSimRemote.apk` to the phone, open it from the file manager, and allow that app to install unknown apps when Android asks.
+
+**If the computer does not show up:** check that both are on the same Wi-Fi and not on a guest network. You can also type the address shown next to the pairing code. If that does not work either, Windows is probably blocking it: open **Allow an app through Windows Firewall** and tick **Private** for My Amp Sim. If your Wi-Fi is set to **Public network** in the Windows settings, change it to **Private network**.
+
+**Who can connect:** only devices that gave the pairing code. **Forget all devices** in the same window makes every device pair again. The connection is not encrypted, so use it on a network you trust, such as your home Wi-Fi. Loading your own cabinet files and MIDI Learn stay on the computer.
+
+Without the app, the same screen opens in any browser on the network, at the address shown next to the pairing code.
+
 ---
 
 ## 📊 4. Real-Time Audio Visualizer & Tuner

@@ -74,6 +74,9 @@ public:
         testUndo();
         testRightClickBypass();
         testParameterNames();
+        testRemotePairing();
+        testRemoteCommands();
+        testRemoteServer();
     }
 
 private:
@@ -1273,6 +1276,145 @@ private:
             expect(!names.contains(param->getName(100)), param->getName(100));
             names.add(param->getName(100));
         }
+    }
+
+    // A processor with its own folders, so the tests never touch your presets or paired devices
+    struct RemoteRig
+    {
+        juce::TemporaryFile folder;
+        Processor p;
+
+        RemoteRig()
+        {
+            folder.getFile().createDirectory();
+            p.presetDirectory = folder.getFile().getChildFile("Presets");
+            p.presetDirectory.createDirectory();
+        }
+        ~RemoteRig() { folder.getFile().deleteRecursively(); }
+
+        void say(int client, const juce::String& text) { p.remoteControl.handleMessage(client, text); }
+        void pair(int client, const juce::String& name) { say(client, "pair\n" + p.remoteControl.getCode() + "\n" + name); }
+    };
+
+    void testRemotePairing()
+    {
+        beginTest("The phone remote is off at first, and only listens to paired devices");
+        RemoteRig rig;
+        auto& remote = rig.p.remoteControl;
+        expect(!remote.isOn());
+        if (!remote.setOn(true)) { logMessage("Skipped: no free network port"); return; }
+
+        const float drive = get(rig.p, "drive");
+        rig.say(1, "choose\ndrive\n1");
+        rig.say(1, "hello\nmade-up-token");
+        rig.say(1, "choose\ndrive\n1");
+        expectEquals(get(rig.p, "drive"), drive);
+        expect(remote.getConnectedDevices().isEmpty());
+
+        const auto code = remote.getCode();
+        expectEquals(code.length(), 6);
+        rig.pair(1, "Tablet");
+        expectEquals(remote.getConnectedDevices().joinIntoString(","), juce::String("Tablet"));
+        expect(remote.getCode() != code, "Each code works once");
+        rig.say(1, "choose\ndrive\n1");
+        expectEquals(get(rig.p, "drive"), 100.0f);
+
+        for (int i = 0; i < 5; ++i) rig.say(2, "pair\nwrong\nPhone");
+        rig.pair(2, "Phone");
+        expectEquals(remote.getConnectedDevices().size(), 1, "Guessing locks pairing for a while, even for the right code");
+
+        remote.forgetDevices();
+        rig.say(1, "choose\ndrive\n0");
+        expectEquals(get(rig.p, "drive"), 100.0f);
+        remote.setOn(false);
+        expect(!remote.isOn());
+    }
+
+    void testRemoteCommands()
+    {
+        beginTest("The phone remote changes things like the window does, with undo");
+        RemoteRig rig;
+        auto& p = rig.p;
+        auto& history = p.undoHistory;
+        if (!p.remoteControl.setOn(true)) { logMessage("Skipped: no free network port"); return; }
+        rig.pair(1, "Phone");
+        rig.pair(2, "Tablet");
+
+        set(p, "drive", 20.0f);
+        for (auto* text : { "begin\ndrive", "set\ndrive\n0.5", "set\ndrive\n0.75" }) rig.say(1, text);
+        rig.say(2, "begin\ndrive"); // Someone else is turning it already
+        rig.say(2, "set\ndrive\n0");
+        rig.say(2, "end\ndrive");
+        rig.say(1, "set\ndrive\n1");
+        rig.say(1, "end\ndrive");
+        expectEquals(get(p, "drive"), 100.0f);
+        expect(history.undo());
+        expectWithinAbsoluteError(get(p, "drive"), 20.0f, 0.01f);
+
+        rig.say(1, "move\n0\n5");
+        expectEquals(p.routingMap[5].load(), 0);
+        rig.say(1, "undo");
+        expectEquals(p.routingMap[0].load(), 0);
+
+        rig.say(1, "choose\nbyp_3\n0");
+        rig.say(1, "save\n../..\\My: Tone\n0");
+        const auto files = p.presetDirectory.findChildFiles(juce::File::findFiles, false, "*.xml");
+        expectEquals(files.size(), 1, "Stays inside the preset folder");
+        rig.say(1, "reset");
+        expectEquals(get(p, "byp_3"), 1.0f);
+        rig.say(1, "preset\n" + files[0].getFileNameWithoutExtension());
+        expectEquals(get(p, "byp_3"), 0.0f);
+        expectEquals(p.currentPreset, files[0].getFileNameWithoutExtension());
+        rig.say(1, "undo");
+        expectEquals(get(p, "byp_3"), 1.0f);
+
+        const auto cabinet = p.getCabinetInfo().name;
+        for (auto* text : { "", "set", "set\ndrive", "choose\ndrive\nnan", "choose\ndrive\ninf", "choose\nnothing\n1", "move\n99\n0", "move\n0\n-1",
+                            "preset\n../../secret", "cabinet\n/etc/passwd", "save\n...\n1", "nonsense\n\n\n" }) rig.say(1, text);
+        const float drive = get(p, "drive");
+        expect(std::isfinite(drive) && drive >= 1.0f && drive <= 100.0f);
+        expectEquals(p.getCabinetInfo().name, cabinet);
+        expectEquals(p.presetDirectory.getNumberOfChildFiles(juce::File::findFiles), 1);
+    }
+
+    void testRemoteServer()
+    {
+        beginTest("The remote server answers phones and refuses other websites");
+        expectEquals(RemoteServer::acceptKey("dGhlIHNhbXBsZSBub25jZQ=="), juce::String("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")); // From RFC 6455
+
+        RemoteServer server;
+        juce::WaitableEvent received, left;
+        juce::String message;
+        server.onMessage = [&](int, const juce::String& text) { message = text; received.signal(); };
+        server.onDisconnect = [&](int) { left.signal(); };
+        if (!server.start()) { logMessage("Skipped: no free network port"); return; }
+
+        const auto ask = [&](juce::StreamingSocket& socket, const juce::String& request) {
+            juce::String reply;
+            if (!socket.connect("127.0.0.1", server.getPort(), 2000)) return reply;
+            socket.write(request.toRawUTF8(), (int)request.getNumBytesAsUTF8());
+            char buffer[64];
+            if (socket.waitUntilReady(true, 2000) == 1) reply = juce::String::fromUTF8(buffer, juce::jmax(0, socket.read(buffer, 12, true)));
+            return reply;
+        };
+        const juce::String host = "Host: 127.0.0.1:" + juce::String(server.getPort()) + "\r\n";
+        const juce::String upgrade = "Upgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+        juce::StreamingSocket page, elsewhere, otherSite, missing, phone;
+        expectEquals(ask(page, "GET / HTTP/1.1\r\n" + host + "\r\n"), juce::String("HTTP/1.1 200"));
+        expectEquals(ask(missing, "GET /../secret HTTP/1.1\r\n" + host + "\r\n"), juce::String("HTTP/1.1 404"));
+        expectEquals(ask(elsewhere, "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"), juce::String("HTTP/1.1 403"));
+        expectEquals(ask(otherSite, "GET /ws HTTP/1.1\r\n" + host + upgrade + "Origin: http://example.com\r\n\r\n"), juce::String("HTTP/1.1 403"));
+        expectEquals(ask(phone, "GET /ws HTTP/1.1\r\n" + host + upgrade + "\r\n"), juce::String("HTTP/1.1 101"));
+
+        const unsigned char ping[] = { 0x81, 0x84, 1, 2, 3, 4, 'p' ^ 1, 'i' ^ 2, 'n' ^ 3, 'g' ^ 4 };
+        phone.write(ping, (int)sizeof(ping));
+        expect(received.wait(2000));
+        expectEquals(message, juce::String("ping"));
+
+        const unsigned char tooLong[] = { 0x81, 0xff, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1, 2, 3, 4 };
+        phone.write(tooLong, (int)sizeof(tooLong));
+        expect(left.wait(2000), "A message with an impossible length ends the connection");
+        server.stop();
     }
 };
 

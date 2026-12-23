@@ -1,0 +1,35 @@
+plugins {
+    id 'com.android.application' version '9.5.3'
+}
+
+android {
+    namespace = 'com.gutoc7.myampsim.remote'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = 'com.gutoc7.myampsim.remote'
+        minSdk = 26 // Android 8
+        targetSdk = 34
+        versionCode = 1 // Raise this for every new version, or Android refuses the update
+        versionName = '1.0'
+    }
+
+    // Updates only install over the app if they are signed with the same key.
+    // The key is not in the repository: anyone who has it can make an update that your phone accepts.
+    def keyFile = System.getenv('MYAMPSIM_KEY_FILE')
+    signingConfigs {
+        if (keyFile) {
+            release {
+                storeFile = file(keyFile)
+                storePassword = System.getenv('MYAMPSIM_KEY_PASSWORD')
+                keyAlias = 'myampsim'
+                keyPassword = System.getenv('MYAMPSIM_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (keyFile) signingConfig = signingConfigs.release
+        }
+    }
+}
