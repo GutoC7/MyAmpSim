@@ -121,6 +121,9 @@ void MyAmpSimAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBloc
     guitarInput.clear();
     masterGain.reset(sampleRate, 0.02);
     masterGain.setCurrentAndTargetValue(apvts.getRawParameterValue("master_vol")->load());
+    levelBeforeLooper.reset(sampleRate, 0.02);
+    levelAtEnd.reset(sampleRate, 0.02);
+    updatePresetLevel(true);
 
     // Prepare every pedal in the chain
     for (auto& pedal : pedalboard)
@@ -200,10 +203,13 @@ void MyAmpSimAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     currentPitchHz.store(tuner.getHz()); // Update the shared variable for the GUI to read
 
 
+    updatePresetLevel(false);
+
     // PROCESS AUDIO USING THE DYNAMIC ROUTING MAP
     for (int i = 0; i < 20; ++i)
     {
         int pedalIndex = routingMap[i].load();
+        if (pedalIndex == looperPedalIndex) levelBeforeLooper.applyGain(buffer, buffer.getNumSamples());
 
         // Never access the vector unless 100% sure the pedal exists
         if (pedalIndex >= 0 && pedalIndex < pedalboard.size())
@@ -220,12 +226,34 @@ void MyAmpSimAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
         }
     }
 
+    levelAtEnd.applyGain(buffer, buffer.getNumSamples());
     masterGain.setTargetValue(apvts.getRawParameterValue("master_vol")->load());
     masterGain.applyGain(buffer, buffer.getNumSamples());
 
     // Calculate the maximum volume of this block and send it to the UI
     float currentPeak = buffer.getMagnitude(0, buffer.getNumSamples());
     outputPeak.store(currentPeak);
+}
+
+bool MyAmpSimAudioProcessor::isPresetLevelBeforeLooper() const
+{
+    for (int slot = numSlots - 1; slot >= 0; --slot) {
+        const int pedalID = routingMap[slot].load();
+        if (pedalID == looperPedalIndex) return true;
+        if (pedalID >= 0 && pedalID < (int)pedalboard.size() && pedalboard[(size_t)pedalID]->isBypassed->load() < 0.5f) return false;
+    }
+    return false;
+}
+
+void MyAmpSimAudioProcessor::updatePresetLevel(bool jump)
+{
+    const float level = juce::Decibels::decibelsToGain(presetLevel->load());
+    const bool beforeLooper = isPresetLevelBeforeLooper();
+    for (auto* gain : { &levelBeforeLooper, &levelAtEnd }) {
+        const float target = (gain == &levelBeforeLooper) == beforeLooper ? level : 1.0f;
+        if (jump) gain->setCurrentAndTargetValue(target);
+        else gain->setTargetValue(target);
+    }
 }
 
 void MyAmpSimAudioProcessor::assignCC(int cc, juce::RangedAudioParameter* param)

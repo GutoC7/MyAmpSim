@@ -50,7 +50,8 @@ My Amp Sim comes pre-loaded with over 75 historically accurate rigs, emulating i
 
 * **Load a Preset:** Click the blue `[ PRESETS ]` button to open the sliding side-drawer. Double-click any preset to instantly snap all 20 pedals to the correct settings and routing order.
 * **What stays put:** Switching presets leaves the master volume, the input mode and the looper alone, so a recorded loop keeps playing while you change tones. If you have not picked a cabinet yet, factory presets load a default one.
-* **Updates:** When a new version of the plugin brings new presets, they are added the first time it opens. Presets you changed or deleted stay that way.
+* **Preset Level:** The small `Preset dB` knob next to the master volume is saved with each preset and evens out their loudness, so you do not have to touch the master volume when you switch.
+* **Updates:** When a new version of the plugin brings new or improved presets, they are installed the first time it opens. Presets you saved over or deleted stay that way. The ones that were replaced are kept in a `Previous Factory Presets` folder next to `Presets`, so you can still open them with `[ LOAD PRESET ]`.
 * **Save a Preset:** Dial in your perfect tone and click the orange `[ SAVE PRESET ]` button. Your routing map, knob positions, cabinet and MIDI mappings will be safely written to an XML file on your hard drive.
 * **Reset:** Panic button. Click the dark red `[ RESET ALL SETTINGS ]` button to instantly return every parameter to default. Pressed it by accident? Undo brings everything back.
 
@@ -65,7 +66,7 @@ If you prefer a specific aesthetic, you can replace the dark studio gradient bac
 
 ## 🎛️ 7. The Pedal Glossary
 * **Gate / Comp / Boost:** Studio-grade dynamics processing.
-* **Distortion:** Features a 4x Oversampling engine to prevent digital aliasing. Choose between Tube, Overdrive, or Fuzz wave-shaping algorithms.
+* **Distortion:** Features a 4x Oversampling engine to prevent digital aliasing. Choose between Tube, Overdrive, or Fuzz wave-shaping algorithms, or play through a whole amp: **British Amp** for cranked Marshall-style rock, and **High Gain** for tight Mesa-style metal and leads.
 * **Pitch / Octaver:** Polyphonic shifting utilizing a granular delay buffer and Triangle Windowing to prevent zipper noise.
 * **Chorus / Flanger / Phaser / Tremolo:** Analog-modeled modulation. The Chorus pedal utilizes a custom IIR low-pass filter on the wet signal to mimic the warmth of vintage "Bucket Brigade" chips. At Chorus Mix 0 your dry sound is untouched.
 * **Auto-Wah:** A resonant bandpass filter with two modes. **LFO** sweeps by itself at the Wah LFO Rate. **Envelope** opens as you pick harder, set by Env Sensitivity, and always listens to your clean guitar, so it works anywhere in the chain.

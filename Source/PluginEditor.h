@@ -96,10 +96,10 @@ private:
     juce::ShapeButton btnUndo{ "Undo", juce::Colours::white, juce::Colours::cyan, juce::Colours::cyan };
     juce::ShapeButton btnRedo{ "Redo", juce::Colours::white, juce::Colours::cyan, juce::Colours::cyan };
     juce::ToggleButton bypassToggle, tunerToggle, btnMidiLearn, stereoToggle;
-    MidiKnob masterVol;
+    MidiKnob masterVol, presetLevel;
     juce::TooltipWindow tooltips{ this }; // Without this, no tooltip ever shows
     juce::TextButton btnTogglePresets{ "PRESETS" };
     std::unique_ptr<PresetDrawer> presetDrawer;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> volAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> volAttachment, presetLevelAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment, stereoAttachment;
 };

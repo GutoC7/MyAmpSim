@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <atomic>
+#include "../DSP/AmpModel.h"
 #include "../DSP/MultiDistortion.h"
 #include "../DSP/ParameterSmoother.h"
 #include "AudioEffect.h"
@@ -28,7 +29,10 @@ public:
         dryDelay.clear();
         dryDelayPos = 0;
         wasBypassed = true;
-        smoothDrive.reset(sampleRate * (double)oversampler.getOversamplingFactor(), 0.01);
+        const double oversampledRate = sampleRate * (double)oversampler.getOversamplingFactor();
+        smoothDrive.reset(oversampledRate, 0.01);
+        amp.prepare(oversampledRate);
+        lastType = -1;
     }
 
     int getLatencySamples() const override { return latencySamples; }
@@ -44,13 +48,22 @@ public:
         }
 
         if (wasBypassed) {
+            lastType = -1;
             oversampler.reset(); // Drop stale audio left in the filters from before the bypass
             smoothDrive.setCurrentAndTarget(drive->load());
             wasBypassed = false;
         }
 
         smoothDrive.setTargetValue(drive->load());
-        int currentType = static_cast<int>(distType->load()); // 0=Tube, 1=OD, 2=Fuzz
+        int currentType = static_cast<int>(distType->load()); // 0=Tube, 1=OD, 2=Fuzz, 3=British Amp, 4=High Gain
+
+        const bool isAmp = currentType >= 3;
+        if (currentType != lastType) {
+            lastType = currentType;
+            amp.setVoice(currentType == 4 ? AmpModel::Voice::highGain : AmpModel::Voice::british);
+            amp.reset();
+            ampDrive = -1.0f; // Each amp has its own gain range
+        }
 
         // 1. UPSAMPLE: Convert the buffer to an AudioBlock, then upsample to 4x (e.g., 192kHz)
         juce::dsp::AudioBlock<float> block(buffer);
@@ -60,11 +73,16 @@ public:
         for (size_t i = 0; i < upsampledBlock.getNumSamples(); ++i)
         {
             const float currentDrive = smoothDrive.getNextValue();
+            if (isAmp && currentDrive != ampDrive) {
+                ampDrive = currentDrive;
+                ampGain = amp.getInputGain(currentDrive);
+            }
             for (size_t channel = 0; channel < upsampledBlock.getNumChannels(); ++channel)
             {
                 // Uses the exact same MultiDistortion logic, just running at 4x the speed
                 auto& sample = upsampledBlock.getChannelPointer(channel)[i];
-                sample = MultiDistortion::process(sample, currentDrive, currentType);
+                sample = isAmp ? amp.process((int)channel, sample, ampGain)
+                               : MultiDistortion::process(sample, currentDrive, currentType);
             }
         }
 
@@ -78,6 +96,9 @@ private:
     std::atomic<float>* drive;
     std::atomic<float>* distType;
     ParameterSmoother smoothDrive;
+    AmpModel amp;
+    float ampDrive = -1.0f, ampGain = 1.0f;
+    int lastType = -1;
     juce::dsp::Oversampling<float> oversampler;
 
     juce::AudioBuffer<float> dryDelay;

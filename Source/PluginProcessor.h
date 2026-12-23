@@ -136,10 +136,17 @@ public:
 private:
     juce::AudioBuffer<float> guitarInput; // The signal before any pedal, for the envelope mode of the Auto-Wah
     juce::SmoothedValue<float> masterGain;
+    juce::SmoothedValue<float> levelBeforeLooper, levelAtEnd; // Only one of them carries the preset level, the other stays at 1
+
+    // The preset level goes before the looper, so a recorded loop keeps its volume while presets change.
+    // Pedals after the looper must not hear a different level though, so if one is on, the level goes last.
+    bool isPresetLevelBeforeLooper() const;
+    void updatePresetLevel(bool jump);
 
     // Each knob has one controller, so a new one replaces the old. Never allocates: the audio thread uses it too.
     void assignCC(int cc, juce::RangedAudioParameter* param);
 
+    std::atomic<float>* presetLevel = apvts.getRawParameterValue("preset_level");
     std::atomic<float>* inputMode = apvts.getRawParameterValue("input_mode");
 
     // --- SAVING AND LOADING (the only place that reads or writes the state XML) ---

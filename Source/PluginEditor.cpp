@@ -3,7 +3,7 @@
 #include "UI/LooperUIBlock.h"
 #include "UI/EqUIBlock.h"
 
-MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor(&p), audioProcessor(p), masterVol(p, "master_vol")
+MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor(&p), audioProcessor(p), masterVol(p, "master_vol"), presetLevel(p, "preset_level")
 {
     setSize(1000, 380);
 
@@ -163,12 +163,14 @@ MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor
     // Setup Master Vol
     addAndMakeVisible(masterVol);
     volAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "master_vol", masterVol);
+    addAndMakeVisible(presetLevel);
+    presetLevelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "preset_level", presetLevel);
 
     // 3. GENERATE PEDAL BLOCKS USING THE FACTORY
     pedalBlocks.add(new PedalUIBlock(p, { "ng_thresh", "ng_ratio", "ng_att", "ng_rel" }));
     pedalBlocks.add(new PedalUIBlock(p, { "cmp_thresh", "cmp_ratio", "cmp_att", "cmp_rel" }));
     pedalBlocks.add(new PedalUIBlock(p, { "bst_gain" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "drive" }, "dist_type", { "Tube", "Overdrive", "Fuzz" }));
+    pedalBlocks.add(new PedalUIBlock(p, { "drive" }, "dist_type", { "Tube", "Overdrive", "Fuzz", "British Amp", "High Gain" }));
     pedalBlocks.add(new EqUIBlock(p)); // Passes the DSP Audio Engine reference for FFT processing
     pedalBlocks.add(new PedalUIBlock(p, { "ps_semi", "ps_mix" }));
     pedalBlocks.add(new PedalUIBlock(p, { "oct_semi", "oct_mix" }));
@@ -443,7 +445,9 @@ void MyAmpSimEditor::paint(juce::Graphics& g)
 
     g.setColour(juce::Colours::white);
     g.setFont(20.0f);
-    g.drawText("Master Vol", getWidth() - 150, 140, 100, 20, juce::Justification::centred);
+    g.setFont(14.0f);
+    g.drawText("Preset dB", getWidth() - 198, 140, 76, 20, juce::Justification::centred);
+    g.drawText("Master Vol", getWidth() - 120, 140, 76, 20, juce::Justification::centred);
 }
 
 void MyAmpSimEditor::paintOverChildren(juce::Graphics& g)
@@ -524,7 +528,8 @@ void MyAmpSimEditor::resized()
     }
 
     // 3. Output Controls (Anchored to the Right and Bottom Edges)
-    masterVol.setBounds(getWidth() - 150, 170, 100, 100);
+    presetLevel.setBounds(getWidth() - 198, 170, 76, 90);
+    masterVol.setBounds(getWidth() - 120, 170, 76, 90);
     tunerDisplay.setBounds(getWidth() - 196, 275, 152, 95); // Under the master volume, clear of every control
     btnClearBg.setBounds(getWidth() - 40, getHeight() - 75, 30, 30);
     btnBg.setBounds(getWidth() - 40, getHeight() - 40, 30, 30);
