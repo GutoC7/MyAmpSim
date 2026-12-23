@@ -45,10 +45,11 @@ Your mappings are saved with your DAW session and in any preset you save. Loadin
 ---
 
 ## 🗄️ 5. The Tone Vault (Presets)
-My Amp Sim comes pre-loaded with over 65 historically accurate rigs, emulating iconic guitarists like Steve Vai, EVH, and Yngwie Malmsteen.
+My Amp Sim comes pre-loaded with over 70 historically accurate rigs, emulating iconic guitarists like Steve Vai, EVH, and Yngwie Malmsteen.
 
 * **Load a Preset:** Click the blue `[ PRESETS ]` button to open the sliding side-drawer. Double-click any preset to instantly snap all 20 pedals to the correct settings and routing order.
 * **What stays put:** Switching presets leaves the master volume, the input mode and the looper alone, so a recorded loop keeps playing while you change tones. If you have not picked a cabinet yet, factory presets load a default one.
+* **Updates:** When a new version of the plugin brings new presets, they are added the first time it opens. Presets you changed or deleted stay that way.
 * **Save a Preset:** Dial in your perfect tone and click the orange `[ SAVE PRESET ]` button. Your routing map, knob positions, cabinet and MIDI mappings will be safely written to an XML file on your hard drive.
 * **Reset:** Panic button. Click the dark red `[ RESET ALL SETTINGS ]` button to instantly wipe the board clean and return every parameter to default.
 

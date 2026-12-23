@@ -55,6 +55,7 @@ public:
         testState();
         testPresetSwitching();
         testCabinetAndMidiState();
+        testPresetInstaller();
     }
 
 private:
@@ -675,6 +676,79 @@ private:
         e.loadPresetSilently(withMap.getFile());
         expect(e.ccBindings[11].load() == nullptr && e.ccBindings[30].load() != nullptr);
         expectEquals(e.getCabinetInfo().name, juce::String(BinaryData::originalFilenames[0]));
+    }
+
+    void testPresetInstaller()
+    {
+        const juce::StringArray added { "AC-DC", "EVH - Spanish Fly", "Pink Floyd - Animals",
+                                        "Steve Vai - Tender Surrender (Dist)", "Tone - Sitar Simulator" };
+        const auto folder = juce::File::createTempFile("presets");
+        folder.createDirectory();
+        const auto preset = [&](const juce::String& name) { return folder.getChildFile(name + ".xml"); };
+        const auto count = [&] { return folder.getNumberOfChildFiles(juce::File::findFiles, "*.xml"); };
+
+        beginTest("Preset installer: a new folder gets every preset, once");
+        PresetFactory::installDefaultPresets(folder);
+        const int total = count();
+        for (auto& name : added) expect(preset(name).existsAsFile(), name);
+        preset("Bon Jovi").deleteFile();
+        PresetFactory::installDefaultPresets(folder);
+        expectEquals(count(), total - 1, "a deleted preset stays deleted");
+
+        beginTest("Preset installer: an existing folder gets only the new presets");
+        folder.getChildFile("factory-version.txt").deleteFile(); // As left by the first release
+        for (auto& name : added) preset(name).deleteFile();
+        preset("Aerosmith").replaceWithText("edited");
+        preset("EVH - Spanish Fly").replaceWithText("mine");
+        PresetFactory::installDefaultPresets(folder);
+        expectEquals(count(), total - 1);
+        for (auto& name : added) expect(preset(name).existsAsFile(), name);
+        expect(!preset("Bon Jovi").existsAsFile());
+        expectEquals(preset("Aerosmith").loadFileAsString(), juce::String("edited"));
+        expectEquals(preset("EVH - Spanish Fly").loadFileAsString(), juce::String("mine"));
+
+        beginTest("Restored presets: every setting exists and is in range, and the level is usable");
+        preset("EVH - Spanish Fly").deleteFile();
+        folder.getChildFile("factory-version.txt").deleteFile();
+        PresetFactory::installDefaultPresets(folder);
+        for (auto& name : added)
+        {
+            Processor p;
+            const auto xml = juce::parseXML(preset(name));
+            expect(xml != nullptr, name);
+            if (xml == nullptr) continue;
+            for (auto* e : xml->getChildWithTagNameIterator("PARAM"))
+            {
+                const auto id = e->getStringAttribute("id");
+                const auto value = (float) e->getDoubleAttribute("value");
+                auto* param = p.apvts.getParameter(id);
+                expect(param != nullptr, name + ": " + id);
+                if (param != nullptr) expectWithinAbsoluteError(param->convertFrom0to1(param->convertTo0to1(value)), value, 0.01f, name + ": " + id);
+            }
+
+            expect(p.loadPresetSilently(preset(name)), name);
+            p.setRateAndBufferSizeDetails(48000.0, 512);
+            p.prepareToPlay(48000.0, 512);
+            juce::AudioBuffer<float> buffer(2, 512);
+            juce::MidiBuffer midi;
+            double sum = 0.0;
+            for (int block = 0; block < 200; ++block)
+            {
+                for (int i = 0; i < 512; ++i)
+                {
+                    const double t = (block * 512 + i) / 48000.0;
+                    const float s = 0.15f * (float) (std::sin(juce::MathConstants<double>::twoPi * 220.0 * t) + 0.5 * std::sin(juce::MathConstants<double>::twoPi * 440.0 * t));
+                    buffer.setSample(0, i, s);
+                    buffer.setSample(1, i, s);
+                }
+                p.processBlock(buffer, midi);
+                if (block < 100) juce::Thread::sleep(1); // The cabinet loads on another thread
+                else sum += std::pow(buffer.getRMSLevel(0, 0, 512), 2.0);
+            }
+            const auto level = juce::Decibels::gainToDecibels(std::sqrt(sum / 100.0));
+            expect(level > -30.0 && level < 0.0, name + ": " + juce::String(level, 1) + " dB");
+        }
+        folder.deleteRecursively();
     }
 };
 
