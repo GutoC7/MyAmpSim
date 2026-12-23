@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/content"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_gravity="center"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="16dp"
+        android:accessibilityLiveRegion="polite"
+        android:gravity="center"
+        android:textSize="17sp" />
+
+    <LinearLayout
+        android:id="@+id/computers"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical" />
+
+    <!-- Until a computer is found -->
+    <LinearLayout
+        android:id="@+id/steps"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/panel"
+        android:orientation="vertical"
+        android:paddingStart="18dp"
+        android:paddingTop="9dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="9dp">
+
+        <LinearLayout style="@style/Step">
+            <TextView style="@style/StepNumber" android:text="1" />
+            <TextView style="@style/StepText" android:text="@string/step_1" />
+        </LinearLayout>
+        <LinearLayout style="@style/Step">
+            <TextView style="@style/StepNumber" android:text="2" />
+            <TextView style="@style/StepText" android:text="@string/step_2" />
+        </LinearLayout>
+        <LinearLayout style="@style/Step">
+            <TextView style="@style/StepNumber" android:text="3" />
+            <TextView style="@style/StepText" android:text="@string/step_3" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/type_address"
+        style="?android:attr/borderlessButtonStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/type_address"
+        android:textAllCaps="false"
+        android:textColor="@color/dim"
+        android:textSize="15sp" />
+
+    <LinearLayout
+        android:id="@+id/address_panel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:background="@drawable/panel"
+        android:orientation="vertical"
+        android:padding="18dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:labelFor="@+id/address"
+            android:text="@string/address_label"
+            android:textColor="@color/dim"
+            android:textSize="15sp" />
+
+        <EditText
+            android:id="@id/address"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:background="@drawable/field"
+            android:hint="@string/address_hint"
+            android:imeOptions="actionGo"
+            android:importantForAutofill="no"
+            android:inputType="textUri"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:textColorHint="#7A858F" />
+
+        <Button
+            android:id="@+id/connect"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/orange_button"
+            android:stateListAnimator="@null"
+            android:text="@string/connect"
+            android:textAllCaps="false"
+            android:textColor="#1A1000"
+            android:textSize="17sp" />
+    </LinearLayout>
+</LinearLayout>

@@ -4,17 +4,13 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.Color;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.text.InputType;
-import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
@@ -22,14 +18,12 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -44,11 +38,14 @@ public final class MainActivity extends Activity {
 
     private SharedPreferences settings;
     private FrameLayout root;
+    private SearchView search;
     private TextView status;
-    private boolean showsProblem; // Then it stays, also when computers are found
+    private String shownProblem; // Stays, also when computers are found. Null if there is none.
     private LinearLayout list;
+    private View addressPanel;
+    private boolean typesAddress; // Once opened, the panel stays
     private EditText addressBox;
-    private final Map<String, Button> computers = new HashMap<>();
+    private final Map<String, String> computers = new LinkedHashMap<>(); // The names, by address
 
     private ComputerFinder finder;
     private WebView page; // Null while the list of computers is shown
@@ -100,46 +97,70 @@ public final class MainActivity extends Activity {
     // --- THE LIST OF COMPUTERS ---
 
     private void showComputers(String problem) {
-        showsProblem = problem != null;
-        LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        column.setPadding(dp(24), dp(32), dp(24), dp(24));
-
-        TextView title = makeText(getString(R.string.app_name), 28, Color.WHITE);
-        status = makeText(showsProblem ? problem : getString(R.string.searching), 17, showsProblem ? 0xFFFF8A73 : 0xFF26DCF0);
-        list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
+        shownProblem = problem;
         computers.clear();
 
-        addressBox = new EditText(this);
-        addressBox.setHint(R.string.address_hint);
-        addressBox.setSingleLine();
-        addressBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        addressBox.setImeOptions(EditorInfo.IME_ACTION_GO);
+        root.removeAllViews();
+        getLayoutInflater().inflate(R.layout.computers, root);
+        search = root.findViewById(R.id.search);
+        status = root.findViewById(R.id.status);
+        list = root.findViewById(R.id.computers);
+        addressPanel = root.findViewById(R.id.address_panel);
+        addressBox = root.findViewById(R.id.address);
+
+        // Not stretched across a whole tablet
+        View content = root.findViewById(R.id.content);
+        content.getLayoutParams().width = Math.min(dp(460), contentWidth());
+
         addressBox.setText(pageAddress.isEmpty() ? settings.getString(LAST_ADDRESS, "") : pageAddress);
         addressBox.setOnEditorActionListener((view, action, event) -> {
             openTypedAddress();
             return true;
         });
-        Button connect = new Button(this);
-        connect.setText(R.string.connect);
-        connect.setOnClickListener(view -> openTypedAddress());
+        root.findViewById(R.id.connect).setOnClickListener(view -> openTypedAddress());
+        root.findViewById(R.id.type_address).setOnClickListener(view -> {
+            showAddressPanel();
+            addressBox.requestFocus();
+            getSystemService(InputMethodManager.class).showSoftInput(addressBox, 0);
+        });
+        if (typesAddress) showAddressPanel();
+        showStatus();
+    }
 
-        column.addView(title);
-        column.addView(status, spaced());
-        column.addView(list, spaced());
-        column.addView(makeText(getString(R.string.help), 15, 0xFFA3ADB6), spaced());
-        column.addView(makeText(getString(R.string.address_label), 15, 0xFFA3ADB6), spaced());
-        column.addView(addressBox);
-        column.addView(connect);
+    private void showStatus() {
+        boolean found = !computers.isEmpty();
+        status.setText(shownProblem != null ? shownProblem : getString(found ? R.string.found : R.string.searching));
+        status.setTextColor(getColor(shownProblem != null ? R.color.problem : R.color.accent));
+        search.setSearching(!found);
+        root.findViewById(R.id.steps).setVisibility(found || typesAddress ? View.GONE : View.VISIBLE);
+    }
 
-        // Not stretched across a whole tablet
-        ScrollView scroll = new ScrollView(this);
-        FrameLayout.LayoutParams middle = new FrameLayout.LayoutParams(
-            Math.min(dp(520), getResources().getDisplayMetrics().widthPixels), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL);
-        scroll.addView(column, middle);
-        root.removeAllViews();
-        root.addView(scroll);
+    /** In place of the steps, so that it fits above the keyboard. */
+    private void showAddressPanel() {
+        typesAddress = true;
+        root.findViewById(R.id.steps).setVisibility(View.GONE);
+        addressPanel.setVisibility(View.VISIBLE);
+        root.findViewById(R.id.type_address).setVisibility(View.GONE);
+    }
+
+    /** The room for the list: the whole width, or the right half when the device is on its side. */
+    private int contentWidth() {
+        int width = dp(getResources().getConfiguration().screenWidthDp);
+        boolean onItsSide = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        return (onItsSide ? width / 2 : width) - dp(48);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration changed) {
+        super.onConfigurationChanged(changed);
+        if (page != null) return; // The page adapts by itself
+
+        // Build the list again for the new shape, with everything that was on it
+        Map<String, String> found = new LinkedHashMap<>(computers);
+        String typed = addressBox.getText().toString();
+        showComputers(shownProblem);
+        addressBox.setText(typed);
+        found.forEach(this::showComputer);
     }
 
     private void startFinder() {
@@ -160,18 +181,17 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        Button button = computers.get(address);
-        if (button == null) {
-            button = new Button(this);
-            button.setAllCaps(false);
-            button.setTextSize(18);
-            button.setMinHeight(dp(64));
-            button.setOnClickListener(view -> openPage(address));
-            computers.put(address, button);
-            list.addView(button);
-            if (!showsProblem) status.setText(R.string.found);
-        }
-        button.setText(name + "\n" + address);
+        if (!computers.containsKey(address)) showComputer(address, name);
+    }
+
+    private void showComputer(String address, String name) {
+        computers.put(address, name);
+        View row = getLayoutInflater().inflate(R.layout.computer, list, false);
+        row.<TextView>findViewById(R.id.name).setText(name);
+        row.<TextView>findViewById(R.id.computer_address).setText(address);
+        row.setOnClickListener(view -> openPage(address));
+        list.addView(row);
+        showStatus();
     }
 
     private void openTypedAddress() {
@@ -205,7 +225,7 @@ public final class MainActivity extends Activity {
         web.setAllowFileAccess(false);
         web.setAllowContentAccess(false);
         web.setTextZoom(100); // The page has its own sizes
-        web.setUserAgentString(web.getUserAgentString() + " MyAmpSimRemote/1.0 (" + deviceName() + ")");
+        web.setUserAgentString(web.getUserAgentString() + " MyAmpSimRemote/1.1 (" + deviceName() + ")");
         page.setWebViewClient(new PageClient());
 
         root.removeAllViews();
@@ -271,20 +291,6 @@ public final class MainActivity extends Activity {
         if (name == null || name.isEmpty()) name = Build.MODEL;
         name = name.replaceAll("[^\\x20-\\x7E]", "").trim(); // Browsers only send plain letters
         return name.isEmpty() ? "Android" : name;
-    }
-
-    private TextView makeText(String text, int size, int colour) {
-        TextView view = new TextView(this);
-        view.setText(text);
-        view.setTextSize(size);
-        view.setTextColor(colour);
-        return view;
-    }
-
-    private LinearLayout.LayoutParams spaced() {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.topMargin = dp(16);
-        return params;
     }
 
     private int dp(int size) {
