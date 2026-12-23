@@ -58,6 +58,7 @@ public:
         testState();
         testPresetSwitching();
         testCabinetAndMidiState();
+        testAmpVoices();
         testPresetInstaller();
         testKnobSmoothing();
         testDelayQuality();
@@ -574,7 +575,7 @@ private:
     {
         beginTest("Switching presets keeps the master volume and the recorded loop");
         juce::TemporaryFile factoryStyle(".xml"), saved(".xml");
-        factoryStyle.getFile().replaceWithText("<Parameters><PARAM id=\"drive\" value=\"33\"/></Parameters>");
+        factoryStyle.getFile().replaceWithText("<Parameters><PARAM id=\"drive\" value=\"33\"/><PARAM id=\"preset_level\" value=\"-12\"/></Parameters>");
         { Processor other; set(other, "master_vol", 0.2f); other.savePreset(saved.getFile()); }
 
         Processor p;
@@ -587,15 +588,36 @@ private:
         set(p, "loop_state", 1.0f);
         for (int i = 0; i < 100; ++i) { sine.fill(b); p.processBlock(b, noMidi); }
         set(p, "loop_state", 2.0f);
+        const auto loopPeak = [&] {
+            float peak = 0.0f;
+            for (int i = 0; i < 50; ++i) { b.clear(); p.processBlock(b, noMidi); peak = juce::jmax(peak, b.getMagnitude(0, 128)); }
+            return peak;
+        };
+        const float peakBefore = loopPeak();
 
         for (auto* file : { &factoryStyle, &saved }) {
             expect(p.loadPresetSilently(file->getFile()));
             expectWithinAbsoluteError(get(p, "master_vol"), 2.0f, 0.001f);
-            float peak = 0.0f;
-            for (int i = 0; i < 50; ++i) { b.clear(); p.processBlock(b, noMidi); peak = juce::jmax(peak, b.getMagnitude(0, 128)); }
+            const float peak = loopPeak();
             expectGreaterThan(peak, 0.5f, "the loop keeps playing");
+            expectWithinAbsoluteError(peak, peakBefore, 0.05f, "at the same volume");
         }
         expectWithinAbsoluteError(get(p, "drive"), 50.0f, 0.01f, "the tone itself does change");
+
+        beginTest("The preset level changes the guitar, wherever the looper is");
+        for (bool looperFirst : { false, true }) {
+            Processor q;
+            prepare(q);
+            if (looperFirst) { q.routingMap[0].store(looper); q.routingMap[looper].store(0); turnOn(q, booster); }
+            Sine tone{ 48000.0, 196.0 };
+            float peaks[2];
+            for (int step : { 0, 1 }) {
+                set(q, "preset_level", step == 0 ? 0.0f : 6.0206f);
+                for (int i = 0; i < 100; ++i) { tone.fill(b); q.processBlock(b, noMidi); }
+                peaks[step] = b.getMagnitude(0, 128);
+            }
+            expectWithinAbsoluteError(peaks[1] / peaks[0], 2.0f, 0.02f);
+        }
 
         beginTest("A saved session still restores its own master volume");
         juce::MemoryBlock session;
@@ -691,13 +713,53 @@ private:
         expectEquals(e.getCabinetInfo().name, juce::String(BinaryData::originalFilenames[0]));
     }
 
+    void testAmpVoices()
+    {
+        beginTest("Amp voices: silent at rest, no DC, more drive gives more distortion");
+        for (int type : { 3, 4 }) {
+            Processor p;
+            turnOn(p, dist);
+            set(p, "dist_type", (float)type);
+            juce::AudioBuffer<float> b(2, 128);
+
+            // How much of the output is harmonics, for a sine at a given drive
+            const auto harmonics = [&](float drive) {
+                set(p, "drive", drive);
+                prepare(p);
+                Sine sine{ 48000.0, 375.0 };
+                double re = 0.0, im = 0.0, total = 0.0, sum = 0.0;
+                for (int block = 0; block < 400; ++block) {
+                    sine.fill(b);
+                    b.applyGain(0.3f); // About as loud as a guitar
+                    p.processBlock(b, noMidi);
+                    if (block < 200) continue;
+                    for (int i = 0; i < 128; ++i) {
+                        const double angle = juce::MathConstants<double>::twoPi * i / 128.0, x = b.getSample(0, i);
+                        re += x * std::cos(angle); im += x * std::sin(angle); total += x * x; sum += x;
+                    }
+                }
+                const double n = 200.0 * 128.0;
+                expectWithinAbsoluteError((float)(sum / n), 0.0f, 0.01f, "no DC");
+                expectLessThan((float)b.getMagnitude(0, 128), 2.0f);
+                return 1.0 - 2.0 * (re * re + im * im) / n / total;
+            };
+            const double low = harmonics(1.0f), high = harmonics(90.0f);
+            expectGreaterThan(high, 0.1);
+            expectGreaterThan(high, low * 4.0);
+
+            for (int i = 0; i < 400; ++i) { b.clear(); p.processBlock(b, noMidi); }
+            expectLessThan((float)b.getMagnitude(0, 128), 0.0001f, "silent at rest");
+        }
+    }
+
     void testPresetInstaller()
     {
         const juce::StringArray added { "AC-DC", "EVH - Spanish Fly", "Pink Floyd - Animals",
                                         "Steve Vai - Tender Surrender (Dist)", "Tone - Sitar Simulator",
                                         "Steve Vai - Bad Horsie", "Steve Vai - Tender Surrender (Clean)", "EVH - Cathedral",
                                         "Jason Becker - Perspective", "Tone - Pipe Organ" };
-        const auto folder = juce::File::createTempFile("presets");
+        const auto parent = juce::File::createTempFile("installer"); // The backups go beside the preset folder
+        const auto folder = parent.getChildFile("Presets");
         folder.createDirectory();
         const auto preset = [&](const juce::String& name) { return folder.getChildFile(name + ".xml"); };
         const auto count = [&] { return folder.getNumberOfChildFiles(juce::File::findFiles, "*.xml"); };
@@ -710,7 +772,7 @@ private:
         PresetFactory::installDefaultPresets(folder);
         expectEquals(count(), total - 1, "a deleted preset stays deleted");
 
-        beginTest("Preset installer: an existing folder gets only the new presets");
+        beginTest("Preset installer: an update adds the new presets and leaves yours alone");
         folder.getChildFile("factory-version.txt").deleteFile(); // As left by the first release
         for (auto& name : added) preset(name).deleteFile();
         preset("Aerosmith").replaceWithText("edited");
@@ -722,17 +784,24 @@ private:
         expectEquals(preset("Aerosmith").loadFileAsString(), juce::String("edited"));
         expectEquals(preset("EVH - Spanish Fly").loadFileAsString(), juce::String("mine"));
 
-        beginTest("Preset installer: the quiet Buckethead preset is repaired, unless you saved your own");
-        const auto buckethead = preset("Buckethead - Live (Clean)");
-        const auto original = "<Parameters><PARAM id=\"bst_gain\" value=\"20\"/><PARAM id=\"byp_1\" value=\"0\"/></Parameters>";
-        const auto saved = "<Parameters><PARAM id=\"bst_gain\" value=\"20\"/><PARAM id=\"byp_2\" value=\"1\"/></Parameters>";
-        for (bool untouched : { true, false }) {
-            buckethead.replaceWithText(untouched ? original : saved);
-            folder.getChildFile("factory-version.txt").replaceWithText("2");
+        beginTest("Preset installer: an update refreshes the untouched presets, with a backup");
+        {
+            const auto original = "<Parameters><PARAM id=\"drive\" value=\"60\"/></Parameters>";
+            const auto saved = "<Parameters><PARAM id=\"drive\" value=\"61\"/><PARAM id=\"master_vol\" value=\"1\"/></Parameters>";
+            preset("Led Zeppelin").replaceWithText(original);
+            preset("Dimebag Darrell").replaceWithText(saved);
+            folder.getChildFile("factory-version.txt").replaceWithText("3");
             PresetFactory::installDefaultPresets(folder);
-            const auto xml = juce::parseXML(buckethead);
-            const auto* bypass = xml->getChildByAttribute("id", "byp_2");
-            expect(bypass != nullptr && bypass->getDoubleAttribute("value") == (untouched ? 0.0 : 1.0));
+            const auto backups = folder.getSiblingFile("Previous Factory Presets");
+            expect(preset("Led Zeppelin").loadFileAsString().contains("preset_level"));
+            expectEquals(backups.getChildFile("Led Zeppelin.xml").loadFileAsString(), juce::String(original));
+            expectEquals(preset("Dimebag Darrell").loadFileAsString(), juce::String(saved));
+            expectEquals(backups.getNumberOfChildFiles(juce::File::findFiles, "*.xml"), 1, "only what changed is backed up");
+
+            // An update that stopped halfway runs again, and must not back up the new presets over the old ones
+            folder.getChildFile("factory-version.txt").replaceWithText("3");
+            PresetFactory::installDefaultPresets(folder);
+            expectEquals(backups.getChildFile("Led Zeppelin.xml").loadFileAsString(), juce::String(original));
         }
 
         beginTest("Preset installer: Pipe Organ plays the synth first");
@@ -743,12 +812,13 @@ private:
             expectEquals(p.routingMap[3].load(), (int) reverb);
         }
 
-        beginTest("Restored presets: every setting exists and is in range, and the level is usable");
-        preset("EVH - Spanish Fly").deleteFile();
-        folder.getChildFile("factory-version.txt").deleteFile();
+        beginTest("Factory presets: every setting exists and is in range, and the levels are close");
+        folder.deleteRecursively();
+        folder.createDirectory();
         PresetFactory::installDefaultPresets(folder);
-        for (auto& name : added)
+        for (const auto& file : folder.findChildFiles(juce::File::findFiles, false, "*.xml"))
         {
+            const auto name = file.getFileNameWithoutExtension();
             Processor p;
             const auto xml = juce::parseXML(preset(name));
             expect(xml != nullptr, name);
@@ -784,7 +854,7 @@ private:
             const auto level = juce::Decibels::gainToDecibels(std::sqrt(sum / 100.0));
             expect(level > -30.0 && level < 0.0, name + ": " + juce::String(level, 1) + " dB");
         }
-        folder.deleteRecursively();
+        parent.deleteRecursively();
     }
 
     // Plays a sine and returns the largest jump in slope: a click shows up as a high number

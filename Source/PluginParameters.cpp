@@ -100,11 +100,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout MyAmpSimAudioProcessor::crea
     // Master Volume
     layout.add(std::make_unique<juce::AudioParameterFloat>("master_vol", "Master Volume", 0.0f, 3.0f, 1.0f));
 
+    // Evens out the volume between presets, so that switching never needs the master volume
+    layout.add(std::make_unique<juce::AudioParameterFloat>("preset_level", "Preset Level (dB)", -24.0f, 24.0f, 0.0f));
+
     // Input: Mono sends input 1 to both sides, Stereo keeps both inputs
     layout.add(std::make_unique<juce::AudioParameterChoice>("input_mode", "Input Mode", juce::StringArray{ "Mono", "Stereo" }, 0));
 
-    // Distortion Type (0 = Tube, 1 = Overdrive, 2 = Fuzz)
-    layout.add(std::make_unique<juce::AudioParameterChoice>("dist_type", "Type", juce::StringArray{ "Tube", "Overdrive", "Fuzz" }, 0));
+    // Distortion Type. Add new ones at the end: saved presets keep the number.
+    layout.add(std::make_unique<juce::AudioParameterChoice>("dist_type", "Type", juce::StringArray{ "Tube", "Overdrive", "Fuzz", "British Amp", "High Gain" }, 0));
 
     // Bypass Switches (True = Off/Bypassed)
     for (int i = 0; i < numSlots; ++i)
