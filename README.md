@@ -18,6 +18,7 @@ Developed as a deep dive into Digital Signal Processing (DSP) and real-time audi
   * **Pitch Tracking:** Implements the Average Magnitude Difference Function (AMDF) for highly accurate, low-latency fundamental frequency detection in the Guitar Synthesizer and Tuner.
   * **Modulation:** Analog-modeled "Bucket Brigade" (BBD) Chorus utilizing custom IIR low-pass warmth filters.
 * **Hardware MIDI Integration:** A real-time "MIDI Learn" CC parser, allowing users to instantly bind physical expression pedals or MIDI hardware to any UI parameter.
+* **Phone & Tablet Remote:** An Android app (`Android/`) controls the whole rig over the local network, after pairing with a code. The plugin serves the control page itself from a background thread that never touches the audio thread.
 * **Automated Asset Pipeline:** Factory Cabinet Impulse Responses (`.wav`) and application binaries (`.png` icons) are dynamically detected by CMake and natively embedded into the binary using JUCE's `BinaryData`, eliminating the need for external file management.
 * **The Tone Vault:** A first-boot XML factory system that automatically installs 75+ historically accurate presets mimicking legendary rigs (Vai, EVH, Malmsteen, Metallica).
 

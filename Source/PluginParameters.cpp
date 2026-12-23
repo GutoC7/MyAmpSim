@@ -10,6 +10,34 @@ const juce::StringArray& MyAmpSimAudioProcessor::getPedalNames()
     return names;
 }
 
+const std::array<MyAmpSimAudioProcessor::PedalControls, 20>& MyAmpSimAudioProcessor::getPedalControls()
+{
+    static const std::array<PedalControls, 20> controls{ {
+        { { "ng_thresh", "ng_ratio", "ng_att", "ng_rel" }, {} },
+        { { "cmp_thresh", "cmp_ratio", "cmp_att", "cmp_rel" }, {} },
+        { { "bst_gain" }, {} },
+        { { "drive" }, "dist_type" },
+        { { "eq_low", "eq_mid", "eq_high" }, {} },
+        { { "ps_semi", "ps_mix" }, {} },
+        { { "oct_semi", "oct_mix" }, {} },
+        { {}, {} }, // The cabinet has its own menu
+        { { "wah_rate", "wah_sens", "wah_depth", "wah_q" }, "wah_mode" },
+        { { "phs_rate", "phs_depth", "phs_freq", "phs_feed" }, {} },
+        { { "flg_rate", "flg_depth", "flg_feed" }, {} },
+        { { "trem_depth", "trem_rate" }, {} },
+        { { "cho_rate", "cho_depth", "cho_mix" }, {} },
+        { { "delay_time", "delay_feed", "delay_mix" }, {} },
+        { { "rvb_room", "rvb_damp", "rvb_mix" }, {} },
+        { { "ac_body", "ac_air", "ac_reso" }, {} },
+        { { "syn_mix", "syn_tone" }, "syn_type" },
+        { { "loop_level" }, "loop_state" },
+        { { "bc_bits", "bc_down" }, {} },
+        { { "rm_freq", "rm_mix" }, {} }
+    } };
+    static_assert(std::tuple_size_v<std::decay_t<decltype(controls)>> == numSlots);
+    return controls;
+}
+
 juce::AudioProcessorValueTreeState::ParameterLayout MyAmpSimAudioProcessor::createParameterLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;

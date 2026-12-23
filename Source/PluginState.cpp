@@ -100,6 +100,17 @@ bool MyAmpSimAudioProcessor::savePreset(const juce::File& presetFile)
     return createStateXml()->writeTo(presetFile);
 }
 
+bool MyAmpSimAudioProcessor::loadPreset(const juce::File& presetFile)
+{
+    bool loaded = false;
+    const auto name = presetFile.getFileNameWithoutExtension();
+    undoHistory.perform("Preset " + name, [&] {
+        loaded = loadPresetSilently(presetFile);
+        if (loaded) currentPreset = name;
+        });
+    return loaded;
+}
+
 bool MyAmpSimAudioProcessor::loadPresetSilently(const juce::File& presetFile)
 {
     auto xml = readPresetFile(presetFile);

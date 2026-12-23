@@ -5,6 +5,7 @@
 #include "DSP/PitchTracker.h"
 #include "Effects/AudioEffect.h"
 #include "Effects/CabinetPedal.h"
+#include "Remote/RemoteControl.h"
 #include "UndoHistory.h"
 
 // --- THE PROCESSOR (Audio Engine) ---
@@ -96,6 +97,14 @@ public:
     // The short names on the rack, by pedal ID
     static const juce::StringArray& getPedalNames();
 
+    // What each pedal shows on its screen, by pedal ID. Shared by the window and the phone remote.
+    struct PedalControls
+    {
+        juce::StringArray knobIDs;
+        juce::String menuID; // Empty if it has no menu
+    };
+    static const std::array<PedalControls, 20>& getPedalControls();
+
     MyAmpSimAudioProcessor();
 
     ~MyAmpSimAudioProcessor() override = default;
@@ -125,7 +134,20 @@ public:
     // Writes the knobs, pedal order, cabinet and MIDI mappings to a preset file
     bool savePreset(const juce::File& presetFile);
 
+    // --- CHANGES WITH UNDO, for the window and the phone remote (UI thread only) ---
+
     // Returns false, and changes nothing, if the file is not a MyAmpSim preset
+    bool loadPreset(const juce::File& presetFile);
+
+    // The pedal order, with one pedal moved to another slot. The pedals in between shift along.
+    std::array<int, numSlots> orderWithPedalAt(int pedalID, int toSlot) const;
+    void movePedal(int pedalID, int toSlot);
+
+    void resetAllSettings();
+
+    juce::String currentPreset; // The last one loaded or saved in the preset folder, or empty
+
+    // Loads a preset without adding a step to the undo history. Returns false like loadPreset.
     bool loadPresetSilently(const juce::File& presetFile);
 
     // The cabinet part of a saved session or preset
@@ -175,4 +197,5 @@ private:
 
 public:
     UndoHistory undoHistory{ *this }; // Last, because it needs every knob to exist. Kept here so it survives closing the window
+    RemoteControl remoteControl{ *this }; // Uses everything above, so it goes first when the plugin closes
 };
