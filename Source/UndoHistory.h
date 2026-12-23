@@ -39,6 +39,7 @@ private:
         std::vector<float> values;
         std::array<int, 20> order;
         juce::String cabinet; // As XML
+        juce::String preset;
         std::array<juce::RangedAudioParameter*, 128> midiMap;
     };
 

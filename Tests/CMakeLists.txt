@@ -8,7 +8,9 @@ target_sources(MyAmpSimTests PRIVATE
     ../Source/PluginState.cpp
     ../Source/PluginParameters.cpp
     ../Source/PluginEditor.cpp
-    ../Source/UndoHistory.cpp)
+    ../Source/UndoHistory.cpp
+    ../Source/Remote/RemoteControl.cpp
+    ../Source/Remote/RemoteServer.cpp)
 
 target_compile_definitions(MyAmpSimTests PRIVATE
     JUCE_WEB_BROWSER=0
@@ -18,8 +20,10 @@ target_link_libraries(MyAmpSimTests PRIVATE
     juce::juce_audio_utils
     juce::juce_gui_basics
     juce::juce_dsp
+    juce::juce_cryptography
     juce::juce_recommended_config_flags
-    MyAmpSimBinaryData)
+    MyAmpSimBinaryData
+    MyAmpSimRemoteData)
 
 # The tests keep whole processors on the stack, and Windows only gives a program 1 MB unless told otherwise.
 # Linux and macOS give 8 MB.

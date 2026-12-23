@@ -222,6 +222,35 @@ void MyAmpSimAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce
     outputPeak.store(buffer.getMagnitude(0, numSamples));
 }
 
+std::array<int, MyAmpSimAudioProcessor::numSlots> MyAmpSimAudioProcessor::orderWithPedalAt(int pedalID, int toSlot) const
+{
+    juce::Array<int> pedals;
+    for (auto& slot : routingMap)
+        if (slot.load() != pedalID) pedals.add(slot.load());
+    pedals.insert(toSlot, pedalID);
+
+    std::array<int, numSlots> order;
+    for (int slot = 0; slot < numSlots; ++slot) order[(size_t)slot] = pedals[slot];
+    return order;
+}
+
+void MyAmpSimAudioProcessor::movePedal(int pedalID, int toSlot)
+{
+    const auto order = orderWithPedalAt(pedalID, toSlot);
+    undoHistory.perform("Move " + getPedalNames()[pedalID], [&] {
+        for (int slot = 0; slot < numSlots; ++slot) routingMap[slot].store(order[(size_t)slot]);
+        });
+}
+
+void MyAmpSimAudioProcessor::resetAllSettings()
+{
+    undoHistory.perform("Reset All Settings", [this] {
+        for (auto* param : getParameters())
+            if (auto* rangedParam = dynamic_cast<juce::RangedAudioParameter*>(param))
+                rangedParam->setValueNotifyingHost(rangedParam->getDefaultValue());
+        });
+}
+
 bool MyAmpSimAudioProcessor::isPresetLevelBeforeLooper() const
 {
     for (int slot = numSlots - 1; slot >= 0; --slot) {

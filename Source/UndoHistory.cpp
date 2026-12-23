@@ -115,6 +115,7 @@ UndoHistory::Snapshot UndoHistory::takeSnapshot() const
     for (auto* param : processor.getParameters()) s.values.push_back(param->getValue());
     for (size_t i = 0; i < s.order.size(); ++i) s.order[i] = processor.routingMap[i].load();
     s.cabinet = processor.createCabinetXml()->toString();
+    s.preset = processor.currentPreset;
     for (size_t i = 0; i < s.midiMap.size(); ++i) s.midiMap[i] = processor.ccBindings[i].load();
     return s;
 }
@@ -147,6 +148,7 @@ void UndoHistory::apply(const Step& step, bool forwards)
         for (size_t i = 0; i < to.order.size(); ++i) processor.routingMap[i].store(to.order[i]);
     if (from.cabinet != to.cabinet)
         if (auto xml = juce::parseXML(to.cabinet)) processor.applyCabinet(*xml);
+    if (from.preset != to.preset) processor.currentPreset = to.preset;
     if (from.midiMap != to.midiMap)
         for (size_t i = 0; i < to.midiMap.size(); ++i) processor.ccBindings[i].store(to.midiMap[i]);
 }
@@ -154,6 +156,7 @@ void UndoHistory::apply(const Step& step, bool forwards)
 void UndoHistory::clearIfNeeded()
 {
     if (!shouldClear.exchange(false)) return;
+    processor.currentPreset.clear(); // A loaded session does not say which preset it started from
     steps.clear();
     position = 0;
 }

@@ -55,11 +55,6 @@ public:
     juce::TextButton btnBg{ "BG" }, btnClearBg{ "X" };
 
 private:
-    using PedalOrder = std::array<int, MyAmpSimAudioProcessor::numSlots>;
-
-    // The current pedal order, with one pedal moved to another slot
-    PedalOrder orderWithPedalAt(int pedalID, int toSlot) const;
-
     // Two rows of ten, scaled to the window
     juce::Rectangle<int> slotBounds(int slot) const;
 
@@ -99,6 +94,8 @@ private:
     juce::TextButton killAllButton;
     juce::ShapeButton btnUndo{ "Undo", juce::Colours::white, juce::Colours::cyan, juce::Colours::cyan };
     juce::ShapeButton btnRedo{ "Redo", juce::Colours::white, juce::Colours::cyan, juce::Colours::cyan };
+    juce::ShapeButton btnRemote{ "Phone remote", juce::Colours::white, juce::Colours::cyan, juce::Colours::cyan };
+    bool remoteShownOn = false; // Green while the phone remote is on
     juce::ToggleButton bypassToggle, tunerToggle, btnMidiLearn, stereoToggle;
     MidiKnob masterVol, presetLevel;
     juce::TooltipWindow tooltips{ this }; // Without this, no tooltip ever shows

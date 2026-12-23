@@ -2,6 +2,7 @@
 #include "UI/PedalUIBlock.h"
 #include "UI/LooperUIBlock.h"
 #include "UI/EqUIBlock.h"
+#include "UI/RemotePanel.h"
 
 MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor(&p), audioProcessor(p), masterVol(p, "master_vol"), presetLevel(p, "preset_level")
 {
@@ -80,14 +81,7 @@ MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor
 
     killAllButton.setButtonText("RESET ALL SETTINGS");
     killAllButton.setColour(juce::TextButton::buttonColourId, juce::Colours::darkred);
-    killAllButton.onClick = [this] {
-        audioProcessor.undoHistory.perform("Reset All Settings", [this] {
-            for (auto* param : audioProcessor.getParameters()) {
-                if (auto* rangedParam = dynamic_cast<juce::RangedAudioParameter*>(param))
-                    rangedParam->setValueNotifyingHost(rangedParam->getDefaultValue());
-            }
-            });
-        };
+    killAllButton.onClick = [this] { audioProcessor.resetAllSettings(); };
     addAndMakeVisible(killAllButton);
 
     // Curved arrows: redo is undo in a mirror
@@ -104,6 +98,19 @@ MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor
     addAndMakeVisible(btnRedo);
     refreshUndoButtons();
     setWantsKeyboardFocus(true);
+
+    // --- PHONE REMOTE ---
+    juce::Path phone;
+    phone.addRoundedRectangle(0.0f, 0.0f, 14.0f, 24.0f, 2.5f);
+    phone.addRectangle(2.0f, 3.5f, 10.0f, 15.0f); // Cut out, for the screen
+    phone.addEllipse(5.8f, 20.0f, 2.4f, 2.4f);
+    phone.setUsingNonZeroWinding(false);
+    btnRemote.setShape(phone, false, true, false);
+    btnRemote.setTooltip("Control this from your phone or tablet");
+    btnRemote.onClick = [this] {
+        juce::CallOutBox::launchAsynchronously(std::make_unique<RemotePanel>(audioProcessor.remoteControl), btnRemote.getBounds(), this);
+        };
+    addAndMakeVisible(btnRemote);
 
     // --- PRESET DRAWER SETUP ---
     addAndMakeVisible(btnTogglePresets);
@@ -149,27 +156,13 @@ MyAmpSimEditor::MyAmpSimEditor(MyAmpSimAudioProcessor& p) : AudioProcessorEditor
     addAndMakeVisible(presetLevel);
 
     // 3. GENERATE PEDAL BLOCKS USING THE FACTORY
-    pedalBlocks.add(new PedalUIBlock(p, { "ng_thresh", "ng_ratio", "ng_att", "ng_rel" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "cmp_thresh", "cmp_ratio", "cmp_att", "cmp_rel" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "bst_gain" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "drive" }, "dist_type"));
-    pedalBlocks.add(new EqUIBlock(p)); // Passes the DSP Audio Engine reference for FFT processing
-    pedalBlocks.add(new PedalUIBlock(p, { "ps_semi", "ps_mix" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "oct_semi", "oct_mix" }));
-    cabinetBlock = new CabinetUIBlock(p);
-    pedalBlocks.add(cabinetBlock);
-    pedalBlocks.add(new PedalUIBlock(p, { "wah_rate", "wah_sens", "wah_depth", "wah_q" }, "wah_mode"));
-    pedalBlocks.add(new PedalUIBlock(p, { "phs_rate", "phs_depth", "phs_freq", "phs_feed" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "flg_rate", "flg_depth", "flg_feed" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "trem_depth", "trem_rate" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "cho_rate", "cho_depth", "cho_mix" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "delay_time", "delay_feed", "delay_mix" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "rvb_room", "rvb_damp", "rvb_mix" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "ac_body", "ac_air", "ac_reso" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "syn_mix", "syn_tone" }, "syn_type"));
-    pedalBlocks.add(new LooperUIBlock(p)); 
-    pedalBlocks.add(new PedalUIBlock(p, { "bc_bits", "bc_down" }));
-    pedalBlocks.add(new PedalUIBlock(p, { "rm_freq", "rm_mix" }));
+    for (int i = 0; i < MyAmpSimAudioProcessor::numSlots; ++i) {
+        const auto& controls = MyAmpSimAudioProcessor::getPedalControls()[(size_t)i];
+        if (i == MyAmpSimAudioProcessor::eqPedalIndex) pedalBlocks.add(new EqUIBlock(p)); // Has the visualizer
+        else if (i == MyAmpSimAudioProcessor::cabPedalIndex) pedalBlocks.add(cabinetBlock = new CabinetUIBlock(p));
+        else if (i == MyAmpSimAudioProcessor::looperPedalIndex) pedalBlocks.add(new LooperUIBlock(p));
+        else pedalBlocks.add(new PedalUIBlock(p, controls.knobIDs, controls.menuID));
+    }
 
     // Add them to the UI but keep them hidden initially
     for (auto* block : pedalBlocks) addChildComponent(block);
@@ -200,11 +193,7 @@ void MyAmpSimEditor::chooseFile(const juce::String& title, juce::File::SpecialLo
 
 void MyAmpSimEditor::loadPreset(const juce::File& file)
 {
-    bool loaded = false;
-    audioProcessor.undoHistory.perform("Preset " + file.getFileNameWithoutExtension(),
-        [&] { loaded = audioProcessor.loadPresetSilently(file); });
-
-    if (!loaded) {
+    if (!audioProcessor.loadPreset(file)) {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Load Preset",
             file.getFileName() + " is not a My Amp Sim preset.");
         return;
@@ -288,12 +277,7 @@ void MyAmpSimEditor::syncRackButtonsToRoutingMap()
 
 void MyAmpSimEditor::movePedal(int pedalID, int toSlot)
 {
-    const auto order = orderWithPedalAt(pedalID, toSlot);
-    audioProcessor.undoHistory.perform("Move " + MyAmpSimAudioProcessor::getPedalNames()[pedalID], [&] {
-        for (int slot = 0; slot < MyAmpSimAudioProcessor::numSlots; ++slot)
-            audioProcessor.routingMap[slot].store(order[(size_t)slot]);
-        });
-
+    audioProcessor.movePedal(pedalID, toSlot);
     syncRackButtonsToRoutingMap();
 }
 
@@ -314,7 +298,7 @@ void MyAmpSimEditor::dragPedal(DraggableRackButton& btn, juce::Point<int> mouse)
 
     if (newLandingSlot != landingSlot) {
         landingSlot = newLandingSlot;
-        const auto order = orderWithPedalAt(btn.fixedPedalID, landingSlot);
+        const auto order = audioProcessor.orderWithPedalAt(btn.fixedPedalID, landingSlot);
         for (auto* other : rackButtons)
             for (int s = 0; s < MyAmpSimAudioProcessor::numSlots; ++s)
                 if (order[(size_t)s] == other->fixedPedalID) other->currentSlotIndex = s;
@@ -357,6 +341,10 @@ void MyAmpSimEditor::timerCallback()
 
     cabinetBlock->refreshIfChanged();
     refreshUndoButtons();
+    if (remoteShownOn != audioProcessor.remoteControl.isOn()) {
+        remoteShownOn = !remoteShownOn;
+        btnRemote.setColours(remoteShownOn ? juce::Colours::limegreen : juce::Colours::white, juce::Colours::cyan, juce::Colours::cyan);
+    }
 
     // Smooth logarithmic decay for the volume meter
     meterLevel = meterLevel * 0.85f + audioProcessor.outputPeak.load() * 0.15f;
@@ -496,6 +484,8 @@ void MyAmpSimEditor::resized()
     btnUndo.setBounds(getWidth() - 562, 104, 22, 22);
     btnRedo.setBounds(getWidth() - 533, 104, 22, 22);
 
+    btnRemote.setBounds(12, 144, 26, 34); // Beside the pedal screen
+
     // Menu Controls (Anchored to the Right Edge!)
     btnTogglePresets.setBounds(getWidth() - 500, 100, 100, 30);
     btnSave.setBounds(getWidth() - 390, 100, 100, 30);
@@ -515,18 +505,6 @@ void MyAmpSimEditor::resized()
     tunerDisplay.setBounds(getWidth() - 196, 275, 152, 95); // Under the master volume, clear of every control
     btnClearBg.setBounds(getWidth() - 40, getHeight() - 75, 30, 30);
     btnBg.setBounds(getWidth() - 40, getHeight() - 40, 30, 30);
-}
-
-MyAmpSimEditor::PedalOrder MyAmpSimEditor::orderWithPedalAt(int pedalID, int toSlot) const
-{
-    juce::Array<int> pedals;
-    for (auto& slot : audioProcessor.routingMap)
-        if (slot.load() != pedalID) pedals.add(slot.load());
-    pedals.insert(toSlot, pedalID);
-
-    PedalOrder order;
-    for (int slot = 0; slot < MyAmpSimAudioProcessor::numSlots; ++slot) order[(size_t)slot] = pedals[slot];
-    return order;
 }
 
 juce::Rectangle<float> MyAmpSimEditor::meterBounds() const { return { (float)getWidth() - 40.0f, 170.0f, 15.0f, 100.0f }; }
